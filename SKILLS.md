@@ -24,7 +24,7 @@ Rank job postings in Amman, Jordan against the owner's CV and deliver the best m
 - **Hardware:** 8 GB VRAM GPU, 16 GB RAM. Use models up to about 8B parameters (default `qwen3:8b`). Embeddings on CPU or GPU, whichever is stable.
 - **No ToS-violating scraping.** LinkedIn and Indeed prohibit scraping. Ingest only emails the owner already receives (job alerts), RSS where a site provides it, and content the owner pastes manually.
 - **Privacy.** The real CV, tokens, and emails never go in the repo. `examples/` holds a fake sample CV and sample alert emails (sanitized). Real data lives in a gitignored `data/` folder. n8n workflow exports must have credentials stripped.
-- **No invented facts in cover letters.** The generator may only use facts present in the structured CV profile.
+- **No invented facts in cover letters.** The generator may only use facts present in the structured CV profile. Enforced by design: the model selects CV bullets, code writes the letter.
 - **Location filter:** Amman, Jordan only. Level: graduate/junior roles first.
 
 ## 4. Stack
@@ -147,12 +147,12 @@ job-hunt-assistant/
 
 | # | Milestone | Done when | Status |
 |---|---|---|---|
-| M0 | Scaffold: repo, Docker Compose (n8n + Postgres + service), Ollama models pulled, README | n8n opens, Postgres reachable, `ollama run qwen3:8b` answers, first commit pushed | built, verify |
-| M1 | Ingestion: Gmail label + generic extractor -> normalized jobs -> dedupe -> Postgres | A real alert from each source lands as clean rows; re-running creates no duplicates | built (no per-source adapters yet), verify |
-| M2 | CV profile: structured profile + embedded CV chunks | Profile JSON looks correct on manual review | extraction checked field by field with real qwen3 on the host; storing it through the service not run yet (no Docker) |
-| M3 | Scoring: filters + embeddings + LLM JSON | Every stored job gets a validated score | judgements checked with real qwen3 on 6 fake jobs; storage not run yet (no Docker) |
-| M4 | Telegram delivery with Apply / Skip / Draft buttons | Daily digest arrives; button clicks write feedback rows | built, verify |
-| M5 | Cover letter / gap summary on demand | Letter uses only CV facts; reviewed on 5 real jobs | letters checked for 2 fake jobs with real qwen3; not done: needs 5 real jobs |
+| M0 | Scaffold: repo, Docker Compose (n8n + Postgres + service), Ollama models pulled, README | n8n opens, Postgres reachable, `ollama run qwen3:8b` answers, first commit pushed | **verified 2026-12-27 except the push**: postgres and service healthy, n8n 3.4.1 opens, /health shows database and ollama true; waiting for a GitHub repository |
+| M1 | Ingestion: Gmail label + generic extractor -> normalized jobs -> dedupe -> Postgres | A real alert from each source lands as clean rows; re-running creates no duplicates | partly verified: a fake HTML alert (4 jobs) and a pasted posting land as clean rows, resending creates no duplicates, and the 01 mapping + HTTP nodes ran in n8n with a fake Gmail item. Not done: Gmail trigger and real alerts from each source |
+| M2 | CV profile: structured profile + embedded CV chunks | Profile JSON looks correct on manual review | **verified 2026-12-27**: profile stored through the service and checked field by field against the real CV (known cosmetic issues: some category names listed as skills, a course listed under education) |
+| M3 | Scoring: filters + embeddings + LLM JSON | Every stored job gets a validated score | **verified 2026-12-27 with fake jobs**: all 11 stored jobs got a validated score or a filter reason. Calibration waits for real labels (M6) |
+| M4 | Telegram delivery with Apply / Skip / Draft buttons | Daily digest arrives; button clicks write feedback rows | not verified on Telegram: digest preview and feedback rows work; workflow 02 ran in n8n (score 200, digest 503 because Telegram is not configured). Needs a bot token and chat id |
+| M5 | Cover letter / gap summary on demand | Letter uses only CV facts; reviewed on 5 real jobs | partly verified: letters for 4 fake jobs contain only CV text. Not done: review on 5 real jobs |
 | M6 | Evaluation and README results | Metrics table published | harness runs with the real models (6 fake labels, 6/6 valid JSON); not done: needs the owner's 30-50 labels |
 
 ## 13. Conventions
@@ -176,5 +176,7 @@ job-hunt-assistant/
 - 2026-12-27: CV profile gained `projects`; it was missing, so letters could not use projects. `years_experience` is now calculated in code from role dates (inclusive months, overlaps counted once) because small models are unreliable at date arithmetic. Repeated skills are removed.
 - 2026-12-27: `SIM_LOW`/`SIM_HIGH` changed from 0.35/0.75 to 0.60/0.80. Reason: measured similarities were 0.60-0.68 for unrelated jobs and 0.69-0.77 for good ones, so unrelated jobs scored about 70/100. Based on 18 invented postings; provisional.
 - 2026-12-27: `judge-v2`. Requirement-by-requirement instructions, seniority values defined, score written last, and matched/missing skills must share a word with the job text. Reason: v1 sometimes listed the whole CV as matched, used too_junior/too_senior backwards, and gave an unrelated analyst job 85. Weights 0.3/0.7 unchanged.
-- 2026-12-27: Letter checks extended beyond numbers: invented "during my studies" phrases and tools the posting asks for but the CV lacks. One retry, then a warning. Softer exaggerations can still slip through, so letters must be read before sending.
+- 2026-12-27: Letters redesigned. The model now only chooses CV bullets and skills; code writes the letter with those bullets word for word. Reason: free-form letters kept presenting the posting's requirements as experience (e.g. OAuth and documentation in a project whose CV entry mentions neither). Prompt rules, number/phrase/tool checks and an LLM fact-check pass were each tried and each missed cases, so they were removed. Trade-off: plainer prose, no invented facts.
+- 2026-12-27: Docker Desktop 4.103.0 and WSL 2 installed on the owner's machine. The stack started without changes to the Dockerfile, migration or OLLAMA_HOST.
+- 2026-12-27: n8n 3.4.1 imports and runs both workflows with their existing node versions. Workflow 02 gained a "Run now (manual)" trigger (needed by `n8n execute`, useful for testing), and both files have fixed ids so re-importing updates instead of duplicating. The Gmail trigger itself is untested (needs a Google credential).
 - 2026-12-27: Postgres is published on host port 5433 (`POSTGRES_HOST_PORT`), because the owner's native PostgreSQL 16 already uses 5432. Container-to-container traffic is unchanged.

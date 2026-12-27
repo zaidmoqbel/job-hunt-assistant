@@ -17,19 +17,19 @@ n8n (daily 08:00) -> POST /score/run:  hard filters -> embedding similarity (pgv
 
 | Part | State |
 |---|---|
-| Service logic (normalizing, dedupe, filters, scoring maths, JSON validation, Telegram parsing, letter guard) | Unit-tested |
+| Service logic (normalizing, dedupe, filters, scoring maths, JSON validation, Telegram parsing, letter assembly) | Unit-tested |
 | Database schema + the full API flow (CV -> ingest -> dedupe -> score -> digest -> feedback -> summary/letter) | Tested end to end against real Postgres 16 + pgvector, with a **fake** Ollama |
-| Real `qwen3:8b` / `nomic-embed-text` behaviour (JSON quality, score calibration) | Run on the host with a real CV and fake postings: profile, extraction, judgements and letters checked by hand. Score calibration still needs real labels |
-| Docker Compose, Dockerfile | Not run yet; YAML validated |
-| n8n workflows | Not imported into n8n; JSON structure validated. Expect to re-select the Gmail label/credential after import |
+| Real `qwen3:8b` / `nomic-embed-text` behaviour | Run through the live service with a real CV and **fake** postings: profile, extraction, scores and letters checked by hand. Score calibration still needs real labels |
+| Docker Compose, Dockerfile | Running on Windows 11 with Docker Desktop (WSL 2); all services healthy |
+| n8n workflows | Both import into n8n 3.4.1. 02 runs and reaches the service; 01 was run with a fake email in place of the Gmail trigger, which itself is untested |
 | Telegram delivery and buttons | Not run against the live Telegram API |
 | Per-source email parsers | **None yet, on purpose**: see "Adding a source" |
 
-Treat the first run as the real test and fix what it shows.
+Real postings, real alert emails, Gmail and Telegram are still to be tested.
 
 ## Quick start (Windows, PowerShell)
 
-Prerequisites: Docker Desktop, Ollama running on the host, Python 3.11+ (only for the helper scripts and eval).
+Prerequisites: Docker Desktop (needs WSL 2: `wsl --install --no-distribution`, then restart), Ollama running on the host, Python 3.11+ (only for the helper scripts and eval).
 
 ```powershell
 # 1. Models
@@ -80,7 +80,7 @@ Open <http://localhost:5678>, create the owner account, then **Workflows -> Impo
 - `01_gmail_ingest.json`: polls Gmail every 15 minutes, sends each alert to `/ingest/email`. After importing, create a Gmail credential (n8n's Google OAuth setup guide walks through it), and pick your `job-alerts` label in the trigger. In Gmail, create a filter that applies that label to the alert emails.
 - `02_score_and_digest.json`: every day at 08:00 scores new jobs, then sends the digest.
 
-Activate each workflow when you are happy with a manual test run. **Before exporting workflows back into git, check that no credentials or tokens are embedded.**
+Test 02 with its **Run now (manual)** trigger (it fails at the digest step until Telegram is configured), then activate each workflow when you are happy. **Before exporting workflows back into git, check that no credentials or tokens are embedded.**
 
 ## API
 
@@ -108,7 +108,7 @@ Interactive docs: <http://localhost:8000/docs>.
 
 Prompts are versioned (`judge-v2`) and every score row stores the model and prompt version, so results stay comparable.
 
-Cover letters may only use facts from the structured CV profile. After generation, code flags numbers found in neither the profile nor the posting, invented "during my studies" claims, and tools the posting asks for that the CV does not show. A flagged draft is retried once, then sent with warnings. Read every letter before using it: softer exaggerations can still slip through.
+Cover letters cannot invent facts: the model only chooses which CV bullets and skills fit the posting, and code writes the letter with those bullets word for word. The result is plain, so treat it as a draft and add your own voice.
 
 ## Adding a source (M1)
 
@@ -133,7 +133,7 @@ pytest                      # unit tests; database tests are skipped
 Database tests need a disposable Postgres with pgvector (they wipe the `public` schema):
 
 ```powershell
-$env:TEST_DATABASE_URL = "postgresql://user:pass@localhost:5434/scratch"
+$env:TEST_DATABASE_URL = "postgresql://user:pass@127.0.0.1:5434/scratch"   # not "localhost": its IPv6 attempt makes each connection slow
 pytest
 ```
 
