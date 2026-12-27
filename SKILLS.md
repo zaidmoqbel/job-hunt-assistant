@@ -109,9 +109,9 @@ Current state: **LinkedIn has an adapter** (`adapters/linkedin.py`, from one rea
 3. **LLM judgement**, strict JSON, validated, retried once. On a second failure: `llm_score` is null, final = 0.6 x embedding score, confidence low.
 4. **Final score** = `0.3 x embedding + 0.7 x LLM`, x0.85 for snippet-only jobs. Weights are tuned against the evaluation set, not guessed.
 
-The model lists matched/missing skills first and gives the score last; code then removes skills the job text does not mention.
+The model lists matched/missing skills first and gives the score last; code then checks them: matched skills must appear in both the job and the CV, missing ones only in the job.
 
-Prompt version: `judge-v2`. Digest: top 5 unsent jobs with final score >= 50.
+Prompt version: `judge-v3`. Digest: top 5 unsent jobs with final score >= 50.
 
 ## 10. Evaluation (M6)
 
@@ -148,9 +148,9 @@ job-hunt-assistant/
 | # | Milestone | Done when | Status |
 |---|---|---|---|
 | M0 | Scaffold: repo, Docker Compose (n8n + Postgres + service), Ollama models pulled, README | n8n opens, Postgres reachable, `ollama run qwen3:8b` answers, first commit pushed | **verified 2026-12-27**: postgres and service healthy, n8n 3.4.1 opens, /health shows database and ollama true; pushed to a private GitHub repository |
-| M1 | Ingestion: Gmail label + generic extractor -> normalized jobs -> dedupe -> Postgres | A real alert from each source lands as clean rows; re-running creates no duplicates | partly verified: a fake HTML alert (4 jobs) and a pasted posting land as clean rows, resending creates no duplicates, and the 01 mapping + HTTP nodes ran in n8n with a fake Gmail item. One real LinkedIn alert (4 jobs) landed correctly through the live service. Not done: Gmail trigger, and real alerts from Indeed, Bayt, Akhtaboot and OpenSooq |
+| M1 | Ingestion: Gmail label + generic extractor -> normalized jobs -> dedupe -> Postgres | A real alert from each source lands as clean rows; re-running creates no duplicates | partly verified: a fake HTML alert (4 jobs) and a pasted posting land as clean rows, resending creates no duplicates, and the 01 mapping + HTTP nodes ran in n8n with a fake Gmail item. One real LinkedIn alert (4 jobs) landed correctly through the live service. Gmail access verified: 10 real LinkedIn alerts were read with the saved read-only credential, and all jobs landed without duplicates. Not done: the 15-minute trigger itself (workflow not activated), and real alerts from Indeed, Bayt, Akhtaboot and OpenSooq |
 | M2 | CV profile: structured profile + embedded CV chunks | Profile JSON looks correct on manual review | **verified 2026-12-27**: profile stored through the service and checked field by field against the real CV (known cosmetic issues: some category names listed as skills, a course listed under education) |
-| M3 | Scoring: filters + embeddings + LLM JSON | Every stored job gets a validated score | **verified 2026-12-27 with fake jobs**: all 11 stored jobs got a validated score or a filter reason. Calibration waits for real labels (M6) |
+| M3 | Scoring: filters + embeddings + LLM JSON | Every stored job gets a validated score | **verified 2026-12-27 with fake and real jobs**: every stored job got a validated score or a filter reason, including 33 from real LinkedIn alerts. Calibration waits for real labels (M6) |
 | M4 | Telegram delivery with Apply / Skip / Draft buttons | Daily digest arrives; button clicks write feedback rows | **verified 2026-12-27 with fake jobs, except the schedule**: digest arrived in Telegram, Apply / Skip / Draft letter worked and wrote feedback rows, and workflow 02 ran successfully in n8n when started by hand. The 08:00 schedule is not activated yet |
 | M5 | Cover letter / gap summary on demand | Letter uses only CV facts; reviewed on 5 real jobs | partly verified: letters for 4 fake jobs contain only CV text. Not done: review on 5 real jobs |
 | M6 | Evaluation and README results | Metrics table published | harness runs with the real models (6 fake labels, 6/6 valid JSON); not done: needs the owner's 30-50 labels |
@@ -185,3 +185,5 @@ job-hunt-assistant/
 - 2026-12-27: First per-source parser (LinkedIn), written against a real sanitized alert. Reason: on that email the LLM extractor missed 1 of 4 jobs, took 35 s and kept links with personal tokens; the parser finds all 4 in under 0.1 s. It falls back to the LLM if it finds nothing.
 - 2026-12-27: Pasting the full text of a job known only from a snippet now updates that job and scores it again. Before, the paste was dropped as a duplicate, so LinkedIn jobs could never get a full description.
 - 2026-12-27: The Gmail trigger now has a search filter (LinkedIn's alert sender or the `job-alerts` label) and includes read emails. Reason: its empty filter would have sent every inbox email to the extractor, and n8n skips read emails by default.
+- 2026-12-27: `judge-v3`. A matched skill must now also be in the CV, otherwise it is moved to missing, and word matching no longer treats "java" as "javascript". Reason: on a real posting the model claimed Java, which the CV does not have.
+- 2026-12-27: Gmail OAuth uses a read-only scope. The Google app is in "Testing" because publishing requires a homepage and privacy page, so the credential expires after 7 days and must be reconnected in n8n until the app is published.
