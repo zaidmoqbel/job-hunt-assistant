@@ -255,3 +255,12 @@ def test_format_job_message():
     text = format_job_message(job, score)
     assert "Dev_*" in text and "82/100" in text and "python" in text and "snippet" in text
     assert len(text) <= 3800
+
+
+def test_httpx_request_logging_is_off():
+    """Its INFO lines contain the full Telegram URL, which includes the bot token."""
+    import logging
+
+    import app.main  # noqa: F401 - importing it configures logging
+
+    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)

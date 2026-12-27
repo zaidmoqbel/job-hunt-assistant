@@ -17,6 +17,8 @@ from .schemas import CVIn, EmailIn, FeedbackIn, NormalizedJob, PasteIn
 from .telegram import TelegramBot, poll_forever, send_digest
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+# httpx logs full request URLs at INFO, and Telegram URLs contain the bot token.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("jobhunt")
 
 

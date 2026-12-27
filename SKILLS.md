@@ -180,3 +180,4 @@ job-hunt-assistant/
 - 2026-12-27: Docker Desktop 4.103.0 and WSL 2 installed on the owner's machine. The stack started without changes to the Dockerfile, migration or OLLAMA_HOST.
 - 2026-12-27: n8n 3.4.1 imports and runs both workflows with their existing node versions. Workflow 02 gained a "Run now (manual)" trigger (needed by `n8n execute`, useful for testing), and both files have fixed ids so re-importing updates instead of duplicating. The Gmail trigger itself is untested (needs a Google credential).
 - 2026-12-27: Postgres is published on host port 5433 (`POSTGRES_HOST_PORT`), because the owner's native PostgreSQL 16 already uses 5432. Container-to-container traffic is unchanged.
+- 2026-12-27: httpx request logging is off in the service, because its INFO lines contain full Telegram URLs and therefore the bot token. Found before the first start with a token, so nothing leaked.
