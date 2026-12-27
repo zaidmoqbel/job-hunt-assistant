@@ -1,0 +1,14 @@
+# secrets and personal data
+.env
+data/*
+!data/.gitkeep
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# misc
+node_modules/
+*.log
