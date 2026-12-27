@@ -8,12 +8,12 @@ import pytest
 from app.cv import MAX_CHUNK_CHARS, extract_profile, split_cv, years_from_roles
 from app.digest import build_keyboard, format_job_message
 from app.extract import extract_jobs, html_to_text
-from app.letter import draft_cover_letter, format_summary, unsupported_numbers, unsupported_phrases, unsupported_tools
+from app.letter import draft_cover_letter, format_summary
 from app.scoring import SIM_HIGH, SIM_LOW, embedding_to_score, final_score, grounded_skills
 from app.schemas import ExtractedJob, ExtractionResult
 from app.telegram import parse_callback_data
 from app.ollama import OllamaClient, LLMOutputError, strip_think
-from app.schemas import CVStructured, LLMJudgement, Role
+from app.schemas import CVStructured, LetterPlan, LLMJudgement, Role
 from app.ollama import strict_schema
 
 # ---- scoring maths -------------------------------------------------------------------
@@ -196,25 +196,25 @@ def test_strip_think():
 
 # ---- cover letter guard + summary ------------------------------------------------------
 
-def test_unsupported_numbers():
-    sources = ('{"years_experience": 0.5, "x": "Intern 2025"}', "We need 3 projects")
-    assert unsupported_numbers("I have 0.5 years and 2025 interns, 3 projects", *sources) == []
-    assert unsupported_numbers("I led a team of 12 and cut costs 40%", *sources) == ["12", "40"]
+def test_letter_uses_only_cv_text_and_verified_choices(fake):
+    profile = {"full_name": "Test Person", "skills": ["Python", "Jira"],
+               "education": [{"degree": "BSc", "school": "Example University", "years": None}],
+               "roles": [{"title": "Intern", "company": "Bank", "period": "2025", "highlights": ["Built a REST API", "Wrote SQL"]}],
+               "projects": [{"name": "MyApp", "period": None, "status": "in development", "highlights": ["Building an n8n flow"]}]}
+    job = {"title": "Dev", "company": "Acme", "description": "Python and Docker"}
+    # 99 does not exist, Docker is not in the CV, Jira is not in the posting: all must be dropped
+    fake.plan = LetterPlan(fact_numbers=[3, 99, 1, 3], skills=["Python", "Docker", "Jira"])
+    result = draft_cover_letter(fake, profile, job)
+    letter = result["letter"]
+    assert "Project: MyApp (in development)\n- Building an n8n flow" in letter
+    assert "Intern, Bank (2025)\n- Built a REST API" in letter and "Wrote SQL" not in letter
+    assert "Relevant skills: Python." in letter and "Docker" not in letter
+    assert letter.endswith("Kind regards,\nTest Person") and result["warnings"] == []
 
 
-def test_unsupported_phrases_trigger_one_retry(fake):
-    assert unsupported_phrases("During my studies, I built X", "{}") == ["during my studies"]
-    assert unsupported_phrases("During my studies, I built X", "Built X during my studies") == []
-    fake.letter = "During my studies I led 12 people."
-    result = draft_cover_letter(fake, {"skills": []}, {"title": "Dev"})
-    assert len(fake.calls) == 2 and len(result["warnings"]) == 2   # still bad after the retry: tell the owner
-
-
-def test_unsupported_tools():
-    job = {"title": "Python Dev", "company": "Acme", "location": "Amman", "description": "Use Python, Docker and C++."}
-    profile = '{"skills": ["Python"]}'
-    assert unsupported_tools("I am still gaining experience with Docker. I know Python.", profile, job) == ["Docker"]
-    assert unsupported_tools("I have not used Docker yet but want to learn it. Acme is in Amman.", profile, job) == []
+def test_letter_warns_when_nothing_was_selected(fake):
+    fake.plan = LetterPlan(fact_numbers=[7])
+    assert draft_cover_letter(fake, {"skills": []}, {"title": "Dev"})["warnings"]
 
 
 def test_format_summary():

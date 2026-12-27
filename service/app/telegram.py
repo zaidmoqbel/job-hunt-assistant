@@ -15,7 +15,7 @@ from . import db
 from .config import Settings
 from .digest import build_digest
 from .letter import draft_cover_letter, format_summary
-from .ollama import OllamaClient, OllamaError
+from .ollama import LLMOutputError, OllamaClient, OllamaError
 
 log = logging.getLogger("jobhunt.telegram")
 
@@ -117,7 +117,7 @@ def handle_callback(update: dict, settings: Settings, bot: TelegramBot, client: 
         return
     try:
         result = draft_cover_letter(client, profile["structured"], job)
-    except OllamaError as e:
+    except (OllamaError, LLMOutputError) as e:
         bot.send(f"Could not draft the letter: {e}")
         return
     summary = format_summary(job, db.get_latest_score(conn, job_id))

@@ -94,9 +94,6 @@ class OllamaClient:
             raise OllamaError(f"chat call failed: {e}") from e
         return strip_think(r.json()["message"]["content"])
 
-    def chat_text(self, system: str, user: str) -> str:
-        return self._chat([{"role": "system", "content": system}, {"role": "user", "content": user}], None)
-
     def chat_validated(self, model_cls: type[T], system: str, user: str, retries: int = 1) -> tuple[T, int]:
         """Ask for JSON matching `model_cls`, validate it, retry once with the error fed back.
 

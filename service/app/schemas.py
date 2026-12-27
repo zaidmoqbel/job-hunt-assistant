@@ -117,6 +117,13 @@ class LLMJudgement(BaseModel):
     score: int = Field(ge=0, le=100)
 
 
+class LetterPlan(BaseModel):
+    """What the model decides for a cover letter: which CV facts to use. It writes no prose."""
+
+    fact_numbers: list[int] = Field(default_factory=list)
+    skills: list[str] = Field(default_factory=list)
+
+
 # ---- API bodies ---------------------------------------------------------------------
 
 class EmailIn(BaseModel):

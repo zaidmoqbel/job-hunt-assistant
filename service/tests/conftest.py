@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from app.config import Settings
-from app.schemas import (CVStructured, ExtractedJob, ExtractionResult, LLMJudgement)
+from app.schemas import CVStructured, ExtractionResult, LetterPlan, LLMJudgement, Role
 
 MIGRATION = Path(__file__).resolve().parents[2] / "db" / "migrations" / "001_init.sql"
 
@@ -30,8 +30,9 @@ class FakeOllama:
             score=80, matched_skills=["python"], missing_skills=["kubernetes"],
             seniority_fit="good", location_ok=True, reasoning="Good fit.",
         )
-        self.profile = CVStructured(full_name="Test Person", skills=["python", "sql"], years_experience=0.5)
-        self.letter = "Dear Hiring Team,\nI like Python.\nKind regards,\nTest Person"
+        self.profile = CVStructured(full_name="Test Person", skills=["python", "sql"], years_experience=0.5,
+                                    roles=[Role(title="Intern", company="Bank", highlights=["Built a REST API"])])
+        self.plan = LetterPlan(fact_numbers=[1], skills=["python"])
 
     def embed(self, texts, kind="document"):
         out = []
@@ -51,11 +52,9 @@ class FakeOllama:
             return self.judgement, 1
         if model_cls is CVStructured:
             return self.profile, 1
+        if model_cls is LetterPlan:
+            return self.plan, 1
         raise AssertionError(model_cls)
-
-    def chat_text(self, system, user):
-        self.calls.append(("text", user))
-        return self.letter
 
     def ping(self):
         return True
