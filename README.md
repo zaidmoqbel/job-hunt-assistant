@@ -1,0 +1,169 @@
+# Job-Hunt Assistant
+
+A local-first assistant that ranks job postings in Amman, Jordan against my CV and sends the best matches to Telegram, with a "why you match / what's missing" summary and a cover-letter draft on demand.
+
+Everything runs on my own machine: **n8n** orchestrates, **Ollama** (`qwen3:8b` + `nomic-embed-text`) does the language work, **Postgres + pgvector** stores jobs and CV embeddings, and a small **FastAPI service** holds the matching logic so it can be unit-tested and evaluated outside n8n.
+
+```
+Gmail alerts (label) -> n8n -> POST /ingest/email -> LLM extraction -> normalize -> dedupe -> Postgres
+Manual paste (scripts/add_job.py) ---------^                                   |
+                                                                                v
+n8n (daily 08:00) -> POST /score/run:  hard filters -> embedding similarity (pgvector) -> LLM judgement (JSON)
+                  -> POST /digest/send -> Telegram: [Apply] [Skip] [Draft letter]
+                                              ^ button clicks handled by the service (long polling)
+```
+
+## Status: what is verified and what is not
+
+| Part | State |
+|---|---|
+| Service logic (normalizing, dedupe, filters, scoring maths, JSON validation, Telegram parsing, letter guard) | Unit-tested |
+| Database schema + the full API flow (CV -> ingest -> dedupe -> score -> digest -> feedback -> summary/letter) | Tested end to end against real Postgres 16 + pgvector, with a **fake** Ollama |
+| Real `qwen3:8b` / `nomic-embed-text` behaviour (JSON quality, score calibration) | Run on the host with a real CV and fake postings: profile, extraction, judgements and letters checked by hand. Score calibration still needs real labels |
+| Docker Compose, Dockerfile | Not run yet; YAML validated |
+| n8n workflows | Not imported into n8n; JSON structure validated. Expect to re-select the Gmail label/credential after import |
+| Telegram delivery and buttons | Not run against the live Telegram API |
+| Per-source email parsers | **None yet, on purpose**: see "Adding a source" |
+
+Treat the first run as the real test and fix what it shows.
+
+## Quick start (Windows, PowerShell)
+
+Prerequisites: Docker Desktop, Ollama running on the host, Python 3.11+ (only for the helper scripts and eval).
+
+```powershell
+# 1. Models
+ollama pull qwen3:8b
+ollama pull nomic-embed-text
+
+# 2. Config: generates .env with random secrets and a pinned n8n version (refuses to overwrite)
+powershell -ExecutionPolicy Bypass -File scripts\make_env.ps1
+# (manual alternative: copy .env.example .env, then fill in every value by hand)
+
+# 3. Start everything
+docker compose up -d --build
+docker compose ps    # postgres: healthy, service: healthy, n8n: running
+
+# 4. Check the service can reach the database and Ollama
+Invoke-RestMethod http://localhost:8000/health    # expect database=True, ollama=True
+```
+
+If `ollama` is `False`: Docker reaches the host through `host.docker.internal`. If it still fails, set the environment variable `OLLAMA_HOST=0.0.0.0` for Ollama (Windows: System Environment Variables, then restart Ollama) so it listens beyond localhost.
+
+```powershell
+# 5. Your CV: save it as data/cv.md (Markdown with # headings; see examples/cv_sample.md), then
+python scripts/ingest_cv.py
+```
+
+Read the printed profile carefully. Every score and letter trusts it. Fix `data/cv.md` and re-run if something is wrong.
+
+```powershell
+# 6. Try the pipeline without email: paste one real posting into a .txt file
+python scripts/add_job.py data/posting.txt --url https://example.com/job/123
+Invoke-RestMethod -Method Post "http://localhost:8000/score/run"
+Invoke-RestMethod http://localhost:8000/digest     # preview of what Telegram would receive
+```
+
+### Telegram (M4)
+
+1. In Telegram, message **@BotFather**, send `/newbot`, copy the token into `TELEGRAM_BOT_TOKEN` in `.env`.
+2. Send any message to your new bot. Leave `TELEGRAM_CHAT_ID` empty for now and open `https://api.telegram.org/bot<TOKEN>/getUpdates` in a browser. Your chat id is `result[0].message.chat.id`. (Do this *before* setting the chat id: once both values are set the service starts polling and a second `getUpdates` caller would conflict.)
+3. Put the id in `TELEGRAM_CHAT_ID`, then `docker compose up -d` to apply.
+4. `Invoke-RestMethod -Method Post http://localhost:8000/digest/send` sends the digest. Buttons: **Apply** / **Skip** record feedback, **Draft letter** replies with a summary and a cover letter.
+
+Only clicks from your chat id are honoured.
+
+### n8n (M1 + M4 automation)
+
+Open <http://localhost:5678>, create the owner account, then **Workflows -> Import from file** for each file in `n8n/workflows/`:
+
+- `01_gmail_ingest.json`: polls Gmail every 15 minutes, sends each alert to `/ingest/email`. After importing, create a Gmail credential (n8n's Google OAuth setup guide walks through it), and pick your `job-alerts` label in the trigger. In Gmail, create a filter that applies that label to the alert emails.
+- `02_score_and_digest.json`: every day at 08:00 scores new jobs, then sends the digest.
+
+Activate each workflow when you are happy with a manual test run. **Before exporting workflows back into git, check that no credentials or tokens are embedded.**
+
+## API
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | database, Ollama, Telegram configured? |
+| `POST /cv` / `GET /cv` | build / read the active CV profile |
+| `POST /ingest/email` | alert email -> jobs (adapter if one exists, else LLM extraction) |
+| `POST /ingest/paste` | one pasted posting (+ optional URL) |
+| `POST /ingest/batch` | already-normalized jobs, e.g. mapped from an RSS feed in n8n |
+| `GET /jobs?status=` | inspect stored jobs |
+| `POST /score/run?limit=` | score jobs with status `new` |
+| `GET /digest` / `POST /digest/send` | preview / send the top unsent matches |
+| `POST /feedback` | record apply / skip / save / draft |
+| `GET /jobs/{id}/summary`, `POST /jobs/{id}/letter` | why-you-match summary, cover letter |
+
+Interactive docs: <http://localhost:8000/docs>.
+
+## How scoring works
+
+1. **Hard filters** (no model): location must be Amman or unknown; titles with senior/lead/manager/etc. are dropped. A bare "Jordan" is treated as unknown and left to the LLM.
+2. **Embedding similarity**: the job text is embedded and compared (pgvector cosine) with the CV chunks; the mean of the 3 closest chunks is mapped to 0-100.
+3. **LLM judgement**: `qwen3:8b` returns strict JSON (score, matched/missing skills, seniority fit, location check, reasoning). Output is validated with Pydantic and retried once; on a second failure the job is scored on embeddings alone, marked low confidence, and the failure is logged.
+4. **Final score** = `0.3 * embedding + 0.7 * LLM`, times `0.85` when only an email snippet (not the full posting) was available. The weights are starting estimates and the similarity band (`SIM_LOW`/`SIM_HIGH` in `scoring.py`) was measured on invented postings; tune both with the evaluation.
+
+Prompts are versioned (`judge-v2`) and every score row stores the model and prompt version, so results stay comparable.
+
+Cover letters may only use facts from the structured CV profile. After generation, code flags numbers found in neither the profile nor the posting, invented "during my studies" claims, and tools the posting asks for that the CV does not show. A flagged draft is retried once, then sent with warnings. Read every letter before using it: softer exaggerations can still slip through.
+
+## Adding a source (M1)
+
+The generic LLM extractor handles any email, but a hand-written parser is faster and more exact. For each source (LinkedIn, Indeed, Bayt, Akhtaboot, OpenSooq):
+
+1. Save one real alert email, sanitized, in `examples/emails/<source>/`.
+2. Write `service/app/adapters/<source>.py` against that file.
+3. Add a test that parses the sample.
+4. Register it in `ADAPTERS` (`service/app/adapters/__init__.py`).
+
+Parsers are never written from assumptions about a site's layout. No site is scraped: only emails I already receive, RSS feeds (via `/ingest/batch`), and text I paste.
+
+## Tests
+
+```powershell
+cd service
+python -m venv .venv ; .\.venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt
+pytest                      # unit tests; database tests are skipped
+```
+
+Database tests need a disposable Postgres with pgvector (they wipe the `public` schema):
+
+```powershell
+$env:TEST_DATABASE_URL = "postgresql://user:pass@localhost:5433/scratch"
+pytest
+```
+
+## Evaluation (M6)
+
+Replace the six fake rows in `eval/labels.csv` with 30-50 real postings you label `good`, `maybe` or `bad`, then:
+
+```powershell
+pip install -r service/requirements.txt
+python eval/run_eval.py
+```
+
+It compares embeddings only, LLM only and the combined score on precision@5 and rank correlation with your labels, reports the JSON validity rate and any `good` jobs the hard filters wrongly removed, and writes `eval/results.md`. Paste that table below once you have real numbers.
+
+**Results:** _not run yet._
+
+## Privacy
+
+`.env` and `data/` (real CV, real postings) are gitignored. `examples/` holds only fake or sanitized material. The service and Postgres ports are bound to `127.0.0.1`. The Telegram token never enters n8n or git. Nothing leaves the machine except Telegram messages and Gmail polling.
+
+## Layout
+
+```
+docker-compose.yml   postgres (pgvector) + service + n8n
+db/migrations/       SQL schema, applied on first start
+service/app/         FastAPI app: ingest, extract, scoring, letter, digest, telegram, db
+service/tests/       unit + end-to-end tests
+n8n/workflows/       importable workflows (Gmail ingest, daily score + digest)
+scripts/             ingest_cv.py, add_job.py
+eval/                labels.csv, run_eval.py, results.md
+examples/            fake CV, sanitized sample emails
+SKILLS.md            project spec, decisions, milestone status
+```
