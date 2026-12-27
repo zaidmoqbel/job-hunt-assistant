@@ -1,0 +1,192 @@
+"""Scoring (M3): hard filters -> embedding similarity -> LLM judgement -> weighted final score.
+
+The maths lives in small pure functions (easy to test and to tune against the eval set);
+`score_job` just wires them together.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+from dataclasses import dataclass
+
+import psycopg
+
+from . import db
+from .config import Settings
+from .normalize import hard_filter
+from .ollama import LLMOutputError, OllamaClient
+from .schemas import LLMJudgement, NormalizedJob
+
+log = logging.getLogger("jobhunt.scoring")
+
+PROMPT_VERSION = "judge-v2"
+
+# Cosine similarity of nomic-embed-text between a CV chunk and a job text typically lands
+# in a narrow band. These two numbers stretch that band to 0-100. Measured 2026-12-27 on the
+# real CV with 18 invented postings: unrelated jobs 0.60-0.68, good matches 0.69-0.77.
+# Re-check them once the eval (M6) has real labels.
+SIM_LOW = 0.60
+SIM_HIGH = 0.80
+
+JUDGE_PROMPT = """You are a careful recruiter matching ONE job posting against ONE candidate profile.
+The candidate is a recent graduate looking for junior roles in Amman, Jordan.
+
+Work through the requirements the JOB states, one by one, and put each in exactly one list:
+- matched_skills: the job asks for it AND the profile shows it (in skills, roles, projects, education or languages).
+- missing_skills: the job asks for it and the profile does not show it.
+Never list a candidate skill that the job does not ask for.
+
+Then fill in:
+- seniority_fit, the level of the JOB compared with the candidate: "good" = suits a graduate or junior; "stretch" = asks for somewhat more experience; "too_senior" = asks for far more experience than the candidate has; "too_junior" = far below the candidate's level; "unknown" = cannot tell.
+- location_ok: true if the job is in Amman, Jordan or the location is not stated; false if clearly elsewhere.
+- reasoning: two or three plain sentences. Use only information given. Do not invent facts about either side.
+- If the job text is only a short snippet, say so in the reasoning and keep the score cautious.
+- score, from 0 to 100, judged on the main work of the job and not only on shared keywords:
+  80-100 = the main work is what the candidate does, should apply; 60-79 = good match with a few gaps;
+  40-59 = partial match, the main work is related but different; 0-39 = poor match, a different profession or far too senior.
+Return JSON only."""
+
+
+def embedding_to_score(sim: float | None) -> float:
+    """Map a cosine similarity to 0-100 (clamped)."""
+    if sim is None:
+        return 0.0
+    return max(0.0, min(100.0, (sim - SIM_LOW) / (SIM_HIGH - SIM_LOW) * 100.0))
+
+
+def final_score(
+    sim: float | None,
+    llm_score: int | None,
+    *,
+    complete: bool,
+    w_emb: float,
+    w_llm: float,
+    snippet_penalty: float,
+) -> tuple[float, str]:
+    """Combine the two signals. Returns (score 0-100, confidence 'normal'|'low')."""
+    emb = embedding_to_score(sim)
+    if llm_score is None:
+        # The LLM never produced valid JSON: fall back to embeddings alone, discounted.
+        return round(emb * 0.6, 1), "low"
+    total = w_emb + w_llm
+    score = (w_emb * emb + w_llm * llm_score) / total if total else float(llm_score)
+    if not complete:
+        score *= snippet_penalty
+    return round(score, 1), ("normal" if complete else "low")
+
+
+def job_text(job: NormalizedJob | dict, limit: int = 3500) -> str:
+    """The text we embed and judge: title, company, location, then the description."""
+    get = job.get if isinstance(job, dict) else lambda k, d=None: getattr(job, k, d)
+    head = f"{get('title')} at {get('company') or 'unknown company'} ({get('location') or 'unknown location'})"
+    return f"{head}\n\n{(get('description') or '')[:limit]}".strip()
+
+
+_WORD = re.compile(r"[^\W_]+[+#]*")
+_GENERIC = {"and", "the", "with", "for", "skills", "skill", "experience", "knowledge", "basic", "tools"}
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in _WORD.findall(text.casefold()) if w not in _GENERIC}
+
+
+def _same_word(a: str, b: str) -> bool:
+    """Equal, or one starts with the other ("rest"/"restful", "api"/"apis"). Short words must be equal."""
+    short, long = sorted((a, b), key=len)
+    return a == b or (len(short) >= 3 and long.startswith(short))
+
+
+def grounded_skills(skills: list[str], text: str) -> list[str]:
+    """Keep only skills sharing a word with the job text, without duplicates.
+
+    The 8B model sometimes fills either list with things the job never mentions; this removes those.
+    """
+    job_words = _words(text)
+    kept: dict[str, str] = {}
+    for skill in skills:
+        if any(_same_word(w, j) for w in _words(skill) for j in job_words):
+            kept.setdefault(skill.casefold(), skill)
+    return list(kept.values())
+
+
+def judge(client: OllamaClient, profile: dict, job: dict) -> LLMJudgement:
+    snippet_note = "" if job.get("description_is_full") else "\nNOTE: only a short email snippet is available for this job."
+    user = (
+        f"CANDIDATE PROFILE (JSON):\n{json.dumps(profile, ensure_ascii=False)}\n\n"
+        f"JOB POSTING:\n{job_text(job)}{snippet_note}"
+    )
+    judgement, _ = client.chat_validated(LLMJudgement, JUDGE_PROMPT, user)
+    text = job_text(job)
+    judgement.matched_skills = grounded_skills(judgement.matched_skills, text)
+    # A skill already matched, or listed in the profile, cannot be missing.
+    known = {s.casefold() for s in [*judgement.matched_skills, *(profile.get("skills") or [])]}
+    judgement.missing_skills = [s for s in grounded_skills(judgement.missing_skills, text) if s.casefold() not in known]
+    return judgement
+
+
+@dataclass
+class ScoreOutcome:
+    job_id: str
+    status: str            # scored | filtered | error
+    final_score: float | None = None
+    detail: str | None = None
+
+
+def score_job(
+    conn: psycopg.Connection, client: OllamaClient, settings: Settings, profile_row: dict, job: dict
+) -> ScoreOutcome:
+    job_id = str(job["id"])
+
+    filt = hard_filter(NormalizedJob(source=job["source"], title=job["title"], location=job["location"]))
+    if not filt.passed:
+        db.mark_filtered(conn, job_id, filt.reason or "filtered")
+        return ScoreOutcome(job_id, "filtered", detail=filt.reason)
+
+    # Embedding similarity: mean of the top-3 closest CV chunks.
+    job_vec = client.embed([job_text(job)], kind="query")[0]
+    sims = db.top_chunk_sims(conn, str(profile_row["id"]), job_vec, k=3)
+    sim = sum(sims) / len(sims) if sims else None
+
+    # LLM judgement. A failure is logged and degrades gracefully instead of stopping the batch.
+    try:
+        j = judge(client, profile_row["structured"], job)
+        llm_score, matched, missing = j.score, j.matched_skills, j.missing_skills
+        fit, loc_ok, reasoning = j.seniority_fit, j.location_ok, j.reasoning
+    except LLMOutputError as e:
+        log.error("judgement failed for job %s: %s", job_id, e)
+        llm_score, matched, missing, fit, loc_ok = None, [], [], "unknown", None
+        reasoning = "The model did not return valid JSON; score is based on embedding similarity only."
+
+    score, confidence = final_score(
+        sim, llm_score,
+        complete=bool(job["description_is_full"]),
+        w_emb=settings.weight_embedding, w_llm=settings.weight_llm,
+        snippet_penalty=settings.snippet_penalty,
+    )
+    db.save_score(conn, job_id, str(profile_row["id"]), {
+        "embedding_sim": sim, "llm_score": llm_score,
+        "matched_skills": matched, "missing_skills": missing,
+        "seniority_fit": fit, "location_ok": loc_ok, "reasoning": reasoning,
+        "final_score": score, "confidence": confidence,
+        "model": settings.llm_model, "prompt_version": PROMPT_VERSION,
+    })
+    return ScoreOutcome(job_id, "scored", final_score=score)
+
+
+def score_pending(
+    conn: psycopg.Connection, client: OllamaClient, settings: Settings, limit: int = 20
+) -> list[ScoreOutcome]:
+    profile = db.get_active_profile(conn)
+    if profile is None:
+        raise LookupError("no CV profile yet: POST /cv first")
+    outcomes: list[ScoreOutcome] = []
+    for job in db.jobs_to_score(conn, limit):
+        try:
+            outcomes.append(score_job(conn, client, settings, profile, job))
+            conn.commit()  # keep finished jobs even if a later one fails
+        except Exception as e:  # noqa: BLE001 - one bad job must not stop the batch
+            conn.rollback()
+            log.exception("scoring failed for job %s", job["id"])
+            outcomes.append(ScoreOutcome(str(job["id"]), "error", detail=str(e)[:200]))
+    return outcomes

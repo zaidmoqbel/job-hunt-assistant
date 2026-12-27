@@ -1,0 +1,257 @@
+"""Pure-logic tests: scoring maths, CV chunking, extraction checks, letter guard, Telegram parsing, digest."""
+import json
+import uuid
+from datetime import date
+
+import pytest
+
+from app.cv import MAX_CHUNK_CHARS, extract_profile, split_cv, years_from_roles
+from app.digest import build_keyboard, format_job_message
+from app.extract import extract_jobs, html_to_text
+from app.letter import draft_cover_letter, format_summary, unsupported_numbers, unsupported_phrases, unsupported_tools
+from app.scoring import SIM_HIGH, SIM_LOW, embedding_to_score, final_score, grounded_skills
+from app.schemas import ExtractedJob, ExtractionResult
+from app.telegram import parse_callback_data
+from app.ollama import OllamaClient, LLMOutputError, strip_think
+from app.schemas import CVStructured, LLMJudgement, Role
+from app.ollama import strict_schema
+
+# ---- scoring maths -------------------------------------------------------------------
+
+def test_embedding_to_score_clamps_and_scales():
+    assert embedding_to_score(None) == 0
+    assert embedding_to_score(0.0) == 0
+    assert embedding_to_score(1.0) == 100
+    assert embedding_to_score((SIM_LOW + SIM_HIGH) / 2) == pytest.approx(50)
+
+
+def kw(**o):
+    base = dict(complete=True, w_emb=0.3, w_llm=0.7, snippet_penalty=0.85)
+    base.update(o)
+    return base
+
+
+def test_final_score_weighted():
+    score, conf = final_score((SIM_LOW + SIM_HIGH) / 2, 80, **kw())   # emb 50, llm 80 -> 0.3*50 + 0.7*80 = 71
+    assert score == 71.0 and conf == "normal"
+
+
+def test_final_score_snippet_penalty_and_low_confidence():
+    score, conf = final_score((SIM_LOW + SIM_HIGH) / 2, 80, **kw(complete=False))
+    assert score == pytest.approx(71 * 0.85, abs=0.06) and conf == "low"
+
+
+def test_final_score_without_llm_is_discounted():
+    score, conf = final_score(SIM_HIGH, None, **kw())
+    assert score == 60.0 and conf == "low"
+
+
+def test_grounded_skills_drops_cv_dump():
+    job = "Data Analyst. Write SQL, build REST APIs in C++. Some Python is a plus."
+    assert grounded_skills(["SQL", "Next.js", "RESTful APIs", "python", "Python", "C#", "C++", "Jira"], job) == [
+        "SQL", "RESTful APIs", "python", "C++"]
+
+
+# ---- CV chunking ---------------------------------------------------------------------
+
+CV = """Jane Doe
+jane@example.com
+
+# Skills
+Python, SQL, Docker
+
+# Experience
+## Intern at Acme
+- Built a REST API
+- Wrote tests
+
+# Education
+BSc Computer Engineering
+"""
+
+
+def test_split_cv_sections():
+    chunks = split_cv(CV)
+    names = [n for n, _ in chunks]
+    assert names[0] == "header" and "Skills" in names and "Education" in names
+    assert any("REST API" in t for _, t in chunks)
+
+
+def test_split_cv_long_section_is_split():
+    long_cv = "# Projects\n" + "\n\n".join(f"- project number {i} " + "x" * 200 for i in range(10))
+    chunks = split_cv(long_cv)
+    assert len(chunks) > 1
+    assert all(len(t) <= MAX_CHUNK_CHARS + 260 for _, t in chunks)
+
+
+def test_split_cv_empty():
+    assert split_cv("   \n\n") == []
+
+
+def test_strict_schema_requires_every_field():
+    schema = strict_schema(CVStructured)
+    assert set(schema["required"]) == set(CVStructured.model_fields)
+    assert set(schema["$defs"]["Role"]["required"]) == set(Role.model_fields)   # nested models too
+
+
+def _years(*periods, today=date(2026, 12, 27)):
+    return years_from_roles(CVStructured(roles=[Role(title="x", period=p) for p in periods]), today)
+
+
+def test_years_from_roles():
+    assert _years("September 2026 - December 2026", "July 2025 - September 2025") == 0.6   # 4 + 3 months
+    assert _years("Jan 2026 - Jun 2026", "Apr 2026 - Jun 2026") == 0.5                     # overlap counted once
+    assert _years("Jan 2026 - Present") == 1.0
+    assert _years("Jan 2026 - Dec 2030") == 1.0                                            # future is not experience
+    assert _years("2021 - 2026", None) is None                                             # too vague to count
+
+
+def test_extract_profile_dedupes_skills_and_ignores_model_years(fake):
+    fake.profile = CVStructured(skills=["Python", "SQL", "python"], years_experience=9)
+    profile = extract_profile(fake, "cv")
+    assert profile.skills == ["Python", "SQL"] and profile.years_experience is None
+
+
+# ---- HTML / extraction ---------------------------------------------------------------
+
+def test_html_to_text_keeps_links_and_drops_scripts():
+    html = '<style>x{}</style><p>Hi</p><a href="https://j.com/1?x=1">Dev job</a><script>evil()</script>'
+    text = html_to_text(html)
+    assert "https://j.com/1?x=1" in text and "Dev job" in text
+    assert "evil" not in text and "x{}" not in text
+
+
+def test_extract_drops_invented_urls(fake):
+    email_text = "Dev job at Acme in Amman https://real.example/job/1"
+    fake.extraction = ExtractionResult(jobs=[
+        ExtractedJob(title="Dev", company="Acme", location="Amman", url="https://real.example/job/1"),
+        ExtractedJob(title="Ghost", company="Nobody", url="https://invented.example/zzz"),
+    ])
+    jobs = extract_jobs(fake, email_text, sender="x@linkedin.com")
+    assert jobs[0].url == "https://real.example/job/1"
+    assert jobs[1].url is None                      # invented -> dropped, not trusted
+    assert jobs[0].description_is_full is False     # no long description, so a snippet
+    assert jobs[0].source == "linkedin"             # URL domain is unknown, so the sender decides
+
+
+def test_extract_uses_sender_for_source(fake):
+    fake.extraction = ExtractionResult(jobs=[ExtractedJob(title="Dev")])
+    jobs = extract_jobs(fake, "text", sender="Bayt <alerts@bayt.com>")
+    assert jobs[0].source == "bayt"
+
+
+def test_extract_forced_url_kept(fake):
+    fake.extraction = ExtractionResult(jobs=[ExtractedJob(title="Dev", description="d" * 600)])
+    jobs = extract_jobs(fake, "text", forced_url="https://pasted.example/1")
+    assert jobs[0].url == "https://pasted.example/1" and jobs[0].description_is_full
+
+
+# ---- LLM JSON validation loop (real OllamaClient, fake transport) ----------------------
+
+class _Resp:
+    def __init__(self, content):
+        self._c = content
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return {"message": {"content": self._c}}
+
+
+class _Http:
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.posts = []
+
+    def post(self, path, json):
+        self.posts.append(json)
+        return _Resp(self.replies.pop(0))
+
+
+def _client(replies, settings):
+    return OllamaClient(settings, http=_Http(replies))
+
+
+GOOD = json.dumps({"score": 70, "matched_skills": [], "missing_skills": [], "seniority_fit": "good",
+                   "location_ok": True, "reasoning": "ok"})
+
+
+def test_chat_validated_retries_once(settings):
+    c = _client(["not json at all", GOOD], settings)
+    obj, attempts = c.chat_validated(LLMJudgement, "s", "u")
+    assert obj.score == 70 and attempts == 2
+    assert c.http.posts[0]["think"] is False and "properties" in c.http.posts[0]["format"]
+
+
+def test_chat_validated_gives_up(settings):
+    c = _client(["{}", '{"score": 500}'], settings)
+    with pytest.raises(LLMOutputError):
+        c.chat_validated(LLMJudgement, "s", "u")
+
+
+def test_strip_think():
+    assert strip_think("<think>hmm</think>\nHello") == "Hello"
+
+
+# ---- cover letter guard + summary ------------------------------------------------------
+
+def test_unsupported_numbers():
+    sources = ('{"years_experience": 0.5, "x": "Intern 2025"}', "We need 3 projects")
+    assert unsupported_numbers("I have 0.5 years and 2025 interns, 3 projects", *sources) == []
+    assert unsupported_numbers("I led a team of 12 and cut costs 40%", *sources) == ["12", "40"]
+
+
+def test_unsupported_phrases_trigger_one_retry(fake):
+    assert unsupported_phrases("During my studies, I built X", "{}") == ["during my studies"]
+    assert unsupported_phrases("During my studies, I built X", "Built X during my studies") == []
+    fake.letter = "During my studies I led 12 people."
+    result = draft_cover_letter(fake, {"skills": []}, {"title": "Dev"})
+    assert len(fake.calls) == 2 and len(result["warnings"]) == 2   # still bad after the retry: tell the owner
+
+
+def test_unsupported_tools():
+    job = {"title": "Python Dev", "company": "Acme", "location": "Amman", "description": "Use Python, Docker and C++."}
+    profile = '{"skills": ["Python"]}'
+    assert unsupported_tools("I am still gaining experience with Docker. I know Python.", profile, job) == ["Docker"]
+    assert unsupported_tools("I have not used Docker yet but want to learn it. Acme is in Amman.", profile, job) == []
+
+
+def test_format_summary():
+    job = {"title": "Dev", "company": "Acme", "description_is_full": False}
+    score = {"final_score": 71.2, "confidence": "low", "matched_skills": ["python"],
+             "missing_skills": ["aws"], "seniority_fit": "good", "reasoning": "Fine."}
+    s = format_summary(job, score)
+    assert "python" in s and "aws" in s and "snippet" in s
+    assert "not been scored" in format_summary(job, None)
+
+
+# ---- Telegram + digest -----------------------------------------------------------------
+
+def test_parse_callback_data():
+    jid = str(uuid.uuid4())
+    assert parse_callback_data(f"draft:{jid}") == ("draft", jid)
+    assert parse_callback_data(f"apply:{jid}") == ("apply", jid)
+    assert parse_callback_data(f"delete:{jid}") is None
+    assert parse_callback_data("apply:not-a-uuid") is None
+    assert parse_callback_data("apply") is None
+    assert parse_callback_data(None) is None
+
+
+def test_keyboard_fits_telegram_limits():
+    jid = str(uuid.uuid4())
+    kb = build_keyboard(jid, "https://x.com/j/1")
+    buttons = kb["inline_keyboard"][0]
+    assert [b["text"] for b in buttons] == ["Apply", "Skip", "Draft letter"]
+    assert all(len(b["callback_data"].encode()) <= 64 for b in buttons)
+    assert kb["inline_keyboard"][1][0]["url"] == "https://x.com/j/1"
+    assert len(build_keyboard(jid, "javascript:alert(1)")["inline_keyboard"]) == 1   # no unsafe link button
+
+
+def test_format_job_message():
+    job = {"title": "Dev_*", "company": "Acme", "location": "Amman", "description_is_full": False}
+    score = {"final_score": 82.4, "llm_score": 85, "embedding_sim": 0.61, "matched_skills": ["python"],
+             "missing_skills": [], "reasoning": "Good."}
+    text = format_job_message(job, score)
+    assert "Dev_*" in text and "82/100" in text and "python" in text and "snippet" in text
+    assert len(text) <= 3800
