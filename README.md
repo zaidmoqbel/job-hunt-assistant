@@ -8,7 +8,7 @@ Everything runs on my own machine: **n8n** orchestrates, **Ollama** (`qwen3:8b` 
 Gmail alerts (label) -> n8n -> POST /ingest/email -> LLM extraction -> normalize -> dedupe -> Postgres
 Manual paste (scripts/add_job.py) ---------^                                   |
                                                                                 v
-n8n (daily 08:00) -> POST /score/run:  hard filters -> embedding similarity (pgvector) -> LLM judgement (JSON)
+n8n (once a day) -> POST /score/run:  hard filters -> embedding similarity (pgvector) -> LLM judgement (JSON)
                   -> POST /digest/send -> Telegram: [Apply] [Skip] [Draft letter]
                                               ^ button clicks handled by the service (long polling)
 ```
@@ -21,8 +21,8 @@ n8n (daily 08:00) -> POST /score/run:  hard filters -> embedding similarity (pgv
 | Database schema + the full API flow (CV -> ingest -> dedupe -> score -> digest -> feedback -> summary/letter) | Tested end to end against real Postgres 16 + pgvector, with a **fake** Ollama |
 | Real `qwen3:8b` / `nomic-embed-text` behaviour | Run through the live service with a real CV and **fake** postings: profile, extraction, scores and letters checked by hand. Score calibration still needs real labels |
 | Docker Compose, Dockerfile | Running on Windows 11 with Docker Desktop (WSL 2); all services healthy |
-| n8n workflows | Both import into n8n 3.4.1. 02 runs end to end when started by hand; 01's steps ran on real LinkedIn alerts read from Gmail; its 15-minute trigger is not activated yet |
-| Telegram delivery and buttons | Digest, Apply, Skip and Draft letter tested live with fake jobs. The daily 08:00 schedule is not activated yet |
+| n8n workflows | Both import into n8n 3.4.1. 02 runs end to end when started by hand; 01's steps ran on real LinkedIn alerts read from Gmail; both workflows are now active; an automatic (scheduled) run has not been observed yet |
+| Telegram delivery and buttons | Digest, Apply, Skip and Draft letter tested live; a digest of real LinkedIn jobs was sent by running workflow 02 by hand |
 | Per-source email parsers | LinkedIn: written and tested against one real alert. Others: none until a real sample exists, see "Adding a source" |
 
 Real LinkedIn alerts were read from Gmail through n8n and scored. Still to be tested: the scheduled runs, other job sites, and score quality on labelled real postings.
@@ -78,7 +78,7 @@ Only clicks from your chat id are honoured.
 Open <http://localhost:5678>, create the owner account, then **Workflows -> Import from file** for each file in `n8n/workflows/`:
 
 - `01_gmail_ingest.json`: polls Gmail every 15 minutes and sends each job alert to `/ingest/email`. It only picks up emails from LinkedIn's alert address or with the label `job-alerts`, read or unread; nothing else in the inbox is touched. After importing, create a Gmail OAuth credential (redirect URL `http://localhost:5678/rest/oauth2-credential/callback`; the read-only scope `https://www.googleapis.com/auth/gmail.readonly` is enough). While the Google app is in "Testing", Google expires the credential after 7 days: reconnect it in n8n, or publish the app (needs a homepage and a privacy page). For other job sites, add a Gmail filter that applies the `job-alerts` label.
-- `02_score_and_digest.json`: every day at 08:00 scores new jobs, then sends the digest.
+- `02_score_and_digest.json`: every 30 minutes from 09:00 to 23:30 (Amman) scores new jobs and calls `/digest/send?once_per_day=true`. That sends at most one digest a day, as soon as there are new matches, so the PC does not have to be on at a fixed time. On days without matches it stays quiet.
 
 Test 02 with its **Run now (manual)** trigger (it fails at the digest step until Telegram is configured), then activate each workflow when you are happy. **Before exporting workflows back into git, check that no credentials or tokens are embedded.**
 
