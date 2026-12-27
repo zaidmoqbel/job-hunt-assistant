@@ -44,7 +44,7 @@ class FakeOllama:
             out.append([x / norm for x in v])
         return out
 
-    def chat_validated(self, model_cls, system, user, retries=1):
+    def chat_validated(self, model_cls, system, user, retries=1, max_tokens=4096):
         self.calls.append((model_cls.__name__, user))
         if model_cls is ExtractionResult:
             return self.extraction, 1

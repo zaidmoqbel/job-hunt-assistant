@@ -168,6 +168,19 @@ def test_digest_once_per_day(client, fake, monkeypatch):
     assert c.post("/digest/send").json() == {"sent": 1}                # sending by hand always works
 
 
+def test_overlapping_batches_at_the_same_time(client):
+    """Real case: 60 alerts posted together, listing the same jobs in different orders."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    c, _ = client
+    jobs = [{"source": "linkedin", "title": f"Dev {i}", "company": f"C{i}", "location": "Amman",
+             "url": f"https://www.linkedin.com/jobs/view/{i}/"} for i in range(40)]
+    batches = [jobs if n % 2 else jobs[::-1] for n in range(12)]
+    with ThreadPoolExecutor(12) as pool:
+        codes = list(pool.map(lambda b: c.post("/ingest/batch", json=b).status_code, batches))
+    assert codes == [200] * 12 and len(c.get("/jobs").json()) == 40
+
+
 def test_embedding_similarity_orders_by_relevance(client, fake, pg_url):
     c, s = client
     c.post("/cv", json={"text": CV_TEXT})

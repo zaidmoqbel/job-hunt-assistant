@@ -50,6 +50,6 @@ def get_settings() -> Settings:
         weight_embedding=_float("WEIGHT_EMBEDDING", 0.3),
         weight_llm=_float("WEIGHT_LLM", 0.7),
         snippet_penalty=_float("SNIPPET_PENALTY", 0.85),
-        digest_size=_int("DIGEST_SIZE", 5),
+        digest_size=_int("DIGEST_SIZE", 10),
         digest_min_score=_float("DIGEST_MIN_SCORE", 50),
     )

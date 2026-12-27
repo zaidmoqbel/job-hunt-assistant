@@ -109,8 +109,8 @@ class LLMJudgement(BaseModel):
     """Field order matters: the model writes them in this order, so the score comes last and is
     based on the evidence it has just listed."""
 
-    matched_skills: list[str] = Field(default_factory=list)
-    missing_skills: list[str] = Field(default_factory=list)
+    matched_skills: list[str] = Field(default_factory=list, max_length=15)  # the limit stops endless lists
+    missing_skills: list[str] = Field(default_factory=list, max_length=15)
     seniority_fit: Literal["too_junior", "good", "stretch", "too_senior", "unknown"] = "unknown"
     location_ok: bool
     reasoning: str

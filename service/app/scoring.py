@@ -20,7 +20,7 @@ from .schemas import LLMJudgement, NormalizedJob
 
 log = logging.getLogger("jobhunt.scoring")
 
-PROMPT_VERSION = "judge-v3"
+PROMPT_VERSION = "judge-v4"
 
 # Cosine similarity of nomic-embed-text between a CV chunk and a job text typically lands
 # in a narrow band. These two numbers stretch that band to 0-100. Measured 2026-12-27 on the
@@ -85,7 +85,8 @@ def job_text(job: NormalizedJob | dict, limit: int = 3500) -> str:
 
 _WORD = re.compile(r"[^\W_]+[+#]*")
 _GENERIC = {"and", "the", "with", "for", "skills", "skill", "experience", "knowledge", "basic", "tools", "js",
-            "workplace", "hybrid", "remote"}
+            "workplace", "hybrid", "remote", "on", "site", "in", "of", "to", "a", "an", "or",
+            "software", "engineer", "engineering", "developer", "development"}
 
 
 def _words(text: str) -> set[str]:
@@ -101,15 +102,16 @@ def _same_word(a: str, b: str) -> bool:
     return a == b or (len(short) >= 3 and long.startswith(short) and len(long) - len(short) <= 3)
 
 
-def grounded_skills(skills: list[str], text: str) -> list[str]:
-    """Keep only skills sharing a word with the job text, without duplicates.
+def grounded_skills(skills: list[str], text: str, *, every_word: bool = False) -> list[str]:
+    """Keep only skills sharing a word (or, with every_word, all their words) with the text.
 
     The 8B model sometimes fills either list with things the job never mentions; this removes those.
     """
     job_words = _words(text)
     kept: dict[str, str] = {}
     for skill in skills:
-        if any(_same_word(w, j) for w in _words(skill) for j in job_words):
+        found = [any(_same_word(w, j) for j in job_words) for w in _words(skill)]
+        if any(found) and (all(found) or not every_word):
             kept.setdefault(skill.casefold(), skill)
     return list(kept.values())
 
@@ -120,11 +122,12 @@ def judge(client: OllamaClient, profile: dict, job: dict) -> LLMJudgement:
         f"CANDIDATE PROFILE (JSON):\n{json.dumps(profile, ensure_ascii=False)}\n\n"
         f"JOB POSTING:\n{job_text(job)}{snippet_note}"
     )
-    judgement, _ = client.chat_validated(LLMJudgement, JUDGE_PROMPT, user)
-    text = job_text(job)
+    judgement, _ = client.chat_validated(LLMJudgement, JUDGE_PROMPT, user, max_tokens=1000)
+    # Without the company name: "Nextwo" is not a mention of Next.js.
+    text = f"{job['title']}\n{job.get('description') or ''}"
     # "Matched" must be in the job AND in the CV; if only the job has it, it is really missing.
     asked = grounded_skills(judgement.matched_skills, text)
-    judgement.matched_skills = grounded_skills(asked, json.dumps(profile, ensure_ascii=False))
+    judgement.matched_skills = grounded_skills(asked, json.dumps(profile, ensure_ascii=False), every_word=True)
     not_in_cv = [s for s in asked if s not in judgement.matched_skills]
     # A skill already matched, or made only of words from the CV's skills ("React.js"), is not missing.
     matched = {s.casefold() for s in judgement.matched_skills}

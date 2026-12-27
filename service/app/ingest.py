@@ -29,6 +29,9 @@ class IngestResult:
 
 def save_jobs(conn: psycopg.Connection, jobs: list[NormalizedJob]) -> IngestResult:
     result = IngestResult(found=len(jobs))
+    # One save at a time (released at commit). n8n can post many alerts at once, and two emails
+    # listing the same jobs in a different order made Postgres abort one of them (deadlock).
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext('jobhunt-save-jobs'))")
     for job in jobs:
         job_id, created = db.insert_job(conn, job)
         result.job_ids.append(job_id)

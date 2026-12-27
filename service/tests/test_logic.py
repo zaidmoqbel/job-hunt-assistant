@@ -62,6 +62,16 @@ def test_judge_never_claims_skills_the_cv_lacks(fake):
     assert j.matched_skills == ["React"] and j.missing_skills == ["Java", "Node.js"]
 
 
+def test_judge_ignores_accidental_word_matches(fake):
+    """Real cases from LinkedIn alerts, where only the title is known."""
+    fake.judgement = LLMJudgement(matched_skills=["on-page SEO", "Next.js", "Penetration Testing", "prompt engineering"],
+                                  missing_skills=["Software Engineering"], location_ok=True, reasoning="r", score=40)
+    profile = {"skills": ["on-page SEO", "Next.js", "prompt engineering"], "roles": [{"highlights": ["testing and code review"]}]}
+    job = {"title": "Penetration Testing Engineer", "company": "Nextwo Co.", "location": "Amman", "description": "Workplace: On-site"}
+    j = judge(fake, profile, job)
+    assert j.matched_skills == [] and j.missing_skills == ["Penetration Testing"]
+
+
 # ---- CV chunking ---------------------------------------------------------------------
 
 CV = """Jane Doe
@@ -274,3 +284,23 @@ def test_httpx_request_logging_is_off():
     import app.main  # noqa: F401 - importing it configures logging
 
     assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+
+
+def test_runaway_answer_is_capped_and_retried(settings):
+    """A cut-off answer is invalid JSON; the retry must be limited too and not fully deterministic."""
+    import httpx
+
+    good = json.dumps({"matched_skills": [], "missing_skills": [], "seniority_fit": "good",
+                       "location_ok": True, "reasoning": "ok", "score": 50})
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"message": {"content": good if len(sent) == 2 else '{"matched_skills": ["' + "a" * 9000}})
+
+    client = OllamaClient(settings, httpx.Client(transport=httpx.MockTransport(handler), base_url="http://x"))
+    result, attempts = client.chat_validated(LLMJudgement, "s", "u", max_tokens=1000)
+    assert result.score == 50 and attempts == 2
+    assert [p["options"]["num_predict"] for p in sent] == [1000, 1000]
+    assert sent[0]["options"]["temperature"] == 0 and sent[1]["options"]["temperature"] > 0
+    assert len(sent[1]["messages"][2]["content"]) <= 2000

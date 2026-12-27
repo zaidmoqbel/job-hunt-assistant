@@ -77,13 +77,14 @@ class OllamaClient:
         return vectors
 
     # ---- chat -------------------------------------------------------------------
-    def _chat(self, messages: list[dict], fmt: dict | None) -> str:
+    def _chat(self, messages: list[dict], fmt: dict | None, max_tokens: int, temperature: float = 0) -> str:
         payload: dict = {
             "model": self.s.llm_model,
             "messages": messages,
             "stream": False,
             "think": False,  # skip qwen3's reasoning phase: faster, and JSON output stays clean
-            "options": {"temperature": 0, "num_ctx": self.s.num_ctx},
+            # num_predict stops runaway answers: a real posting once made the model write until the timeout.
+            "options": {"temperature": temperature, "num_ctx": self.s.num_ctx, "num_predict": max_tokens},
         }
         if fmt is not None:
             payload["format"] = fmt  # a JSON schema: Ollama constrains decoding to it
@@ -94,7 +95,8 @@ class OllamaClient:
             raise OllamaError(f"chat call failed: {e}") from e
         return strip_think(r.json()["message"]["content"])
 
-    def chat_validated(self, model_cls: type[T], system: str, user: str, retries: int = 1) -> tuple[T, int]:
+    def chat_validated(self, model_cls: type[T], system: str, user: str, retries: int = 1,
+                       max_tokens: int = 4096) -> tuple[T, int]:
         """Ask for JSON matching `model_cls`, validate it, retry once with the error fed back.
 
         Returns (parsed object, attempts used). Raises LLMOutputError if every attempt fails,
@@ -104,14 +106,15 @@ class OllamaClient:
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         last_error = ""
         for attempt in range(1, retries + 2):
-            raw = self._chat(messages, schema)
+            # At temperature 0 a retry tends to repeat the same mistake, so retries get a little randomness.
+            raw = self._chat(messages, schema, max_tokens, temperature=0 if attempt == 1 else 0.4)
             try:
                 return model_cls.model_validate(json.loads(raw)), attempt
             except (json.JSONDecodeError, ValidationError) as e:
                 last_error = str(e)[:500]
                 log.warning("invalid LLM JSON (attempt %d): %s", attempt, last_error)
                 messages = messages + [
-                    {"role": "assistant", "content": raw},
+                    {"role": "assistant", "content": raw[:2000]},
                     {"role": "user", "content": f"That was invalid: {last_error}\nReturn only corrected JSON that matches the schema."},
                 ]
         raise LLMOutputError(f"no valid JSON after {retries + 1} attempts: {last_error}")
