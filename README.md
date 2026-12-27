@@ -21,7 +21,7 @@ n8n (once a day) -> POST /score/run:  hard filters -> embedding similarity (pgve
 | Database schema + the full API flow (CV -> ingest -> dedupe -> score -> digest -> feedback -> summary/letter) | Tested end to end against real Postgres 16 + pgvector, with a **fake** Ollama |
 | Real `qwen3:8b` / `nomic-embed-text` behaviour | Run through the live service with a real CV and **fake** postings: profile, extraction, scores and letters checked by hand. Score calibration still needs real labels |
 | Docker Compose, Dockerfile | Running on Windows 11 with Docker Desktop (WSL 2); all services healthy |
-| n8n workflows | Both import into n8n 3.4.1. 02 runs end to end when started by hand; 01's steps ran on real LinkedIn alerts read from Gmail; both workflows are now active; an automatic (scheduled) run has not been observed yet |
+| n8n workflows | Both import into n8n 3.4.1. 02 runs end to end when started by hand; 01's steps ran on real LinkedIn alerts read from Gmail; both workflows are active, and the automatic Gmail check was seen running |
 | Telegram delivery and buttons | Digest, Apply, Skip and Draft letter tested live; a digest of real LinkedIn jobs was sent by running workflow 02 by hand |
 | Per-source email parsers | LinkedIn: written and tested against one real alert. Others: none until a real sample exists, see "Adding a source" |
 
@@ -106,7 +106,7 @@ Interactive docs: <http://localhost:8000/docs>.
 3. **LLM judgement**: `qwen3:8b` returns strict JSON (score, matched/missing skills, seniority fit, location check, reasoning). Output is validated with Pydantic and retried once; on a second failure the job is scored on embeddings alone, marked low confidence, and the failure is logged.
 4. **Final score** = `0.3 * embedding + 0.7 * LLM`, times `0.85` when only an email snippet (not the full posting) was available. The weights are starting estimates and the similarity band (`SIM_LOW`/`SIM_HIGH` in `scoring.py`) was measured on invented postings; tune both with the evaluation.
 
-Prompts are versioned (`judge-v3`) and every score row stores the model and prompt version, so results stay comparable.
+Prompts are versioned (`judge-v4`) and every score row stores the model and prompt version, so results stay comparable.
 
 Cover letters cannot invent facts: the model only chooses which CV bullets and skills fit the posting, and code writes the letter with those bullets word for word. The result is plain, so treat it as a draft and add your own voice.
 
@@ -152,7 +152,7 @@ It compares embeddings only, LLM only and the combined score on precision@5 and 
 
 ## Privacy
 
-`.env` and `data/` (real CV, real postings) are gitignored. `examples/` holds only fake or sanitized material. The service and Postgres ports are bound to `127.0.0.1`. The Telegram token never enters n8n or git. Nothing leaves the machine except Telegram messages and Gmail polling.
+`.env` and `data/` (real CV, real postings) are gitignored. `examples/` holds only fake or sanitized material. The service and Postgres ports are bound to `127.0.0.1`. The Telegram token never enters n8n or git. Nothing leaves the machine except Telegram messages and Gmail polling. See [PRIVACY.md](PRIVACY.md).
 
 ## Layout
 

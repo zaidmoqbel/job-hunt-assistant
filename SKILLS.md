@@ -111,7 +111,7 @@ Current state: **LinkedIn has an adapter** (`adapters/linkedin.py`, from one rea
 
 The model lists matched/missing skills first and gives the score last; code then checks them: matched skills must appear in both the job and the CV, missing ones only in the job.
 
-Prompt version: `judge-v3`. Digest: top 5 unsent jobs with final score >= 50.
+Prompt version: `judge-v4`. Digest: top 10 unsent jobs with final score >= 50.
 
 ## 10. Evaluation (M6)
 
@@ -148,7 +148,7 @@ job-hunt-assistant/
 | # | Milestone | Done when | Status |
 |---|---|---|---|
 | M0 | Scaffold: repo, Docker Compose (n8n + Postgres + service), Ollama models pulled, README | n8n opens, Postgres reachable, `ollama run qwen3:8b` answers, first commit pushed | **verified 2026-12-27**: postgres and service healthy, n8n 3.4.1 opens, /health shows database and ollama true; pushed to a private GitHub repository |
-| M1 | Ingestion: Gmail label + generic extractor -> normalized jobs -> dedupe -> Postgres | A real alert from each source lands as clean rows; re-running creates no duplicates | partly verified: a fake HTML alert (4 jobs) and a pasted posting land as clean rows, resending creates no duplicates, and the 01 mapping + HTTP nodes ran in n8n with a fake Gmail item. One real LinkedIn alert (4 jobs) landed correctly through the live service. Gmail access verified: 10 real LinkedIn alerts were read with the saved read-only credential, and all jobs landed without duplicates. Not done: the 15-minute trigger itself (workflow not activated), and real alerts from Indeed, Bayt, Akhtaboot and OpenSooq |
+| M1 | Ingestion: Gmail label + generic extractor -> normalized jobs -> dedupe -> Postgres | A real alert from each source lands as clean rows; re-running creates no duplicates | partly verified: a fake HTML alert (4 jobs) and a pasted posting land as clean rows, resending creates no duplicates, and the 01 mapping + HTTP nodes ran in n8n with a fake Gmail item. One real LinkedIn alert (4 jobs) landed correctly through the live service. Gmail access verified: 10 real LinkedIn alerts were read with the saved read-only credential, and all jobs landed without duplicates. The 15-minute trigger was seen running by itself (no new email at the time). Not done: real alerts from Indeed, Bayt, Akhtaboot and OpenSooq |
 | M2 | CV profile: structured profile + embedded CV chunks | Profile JSON looks correct on manual review | **verified 2026-12-27**: profile stored through the service and checked field by field against the real CV (known cosmetic issues: some category names listed as skills, a course listed under education) |
 | M3 | Scoring: filters + embeddings + LLM JSON | Every stored job gets a validated score | **verified 2026-12-27 with fake and real jobs**: every stored job got a validated score or a filter reason, including 33 from real LinkedIn alerts. Calibration waits for real labels (M6) |
 | M4 | Telegram delivery with Apply / Skip / Draft buttons | Daily digest arrives; button clicks write feedback rows | **verified 2026-12-27**: digests with fake and real jobs arrived in Telegram, and Apply / Skip / Draft letter wrote feedback rows. The schedule is active, but an automatic run has not been observed yet |
@@ -189,3 +189,5 @@ job-hunt-assistant/
 - 2026-12-27: Gmail OAuth uses a read-only scope. The Google app is in "Testing" because publishing requires a homepage and privacy page, so the credential expires after 7 days and must be reconnected in n8n until the app is published.
 - 2026-12-27: Digest schedule changed from 08:00 to every 30 minutes between 09:00 and 23:30 with `once_per_day`. Reason: the owner's PC is off at 08:00, and n8n does not catch up on missed runs. The date of the last digest is kept in `app_state`.
 - 2026-12-27: Repository made public after a scan of the full history (no secrets, CV details or personal email content).
+- 2026-12-27: Reading 60 real LinkedIn alerts (14 days, 166 distinct jobs) exposed four problems, all fixed: (1) emails posted together deadlocked in Postgres, so saves now take an advisory lock, and the n8n node sends one at a time with retries; (2) the model could write endless lists until the timeout, so answers are capped (`num_predict`), skill lists hold at most 15 items, and retries use temperature 0.4; (3) `judge-v4`: accidental word matches ("on" in On-site, company names) no longer count, and a matched skill needs all its words in the CV; (4) digest size raised from 5 to 10 at the owner's request.
+- 2026-12-27: PRIVACY.md added so the Google app can be published, which should end the 7-day credential expiry.
