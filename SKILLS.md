@@ -88,17 +88,17 @@ Every source adapter returns a list of objects shaped like this. Missing values 
 
 Rule: **inspect a real sample email from each source before writing its parser.** Email layouts change, so keep one adapter per source and a sanitized sample in `examples/emails/<source>/`.
 
-Current state: **no adapters exist yet.** Every email goes through the generic LLM extractor (`extract.py`), which validates its output and drops any URL that does not literally appear in the email. The source is detected from the job URL domain, then the sender. Adapters are registered in `service/app/adapters/__init__.py`.
+Current state: **LinkedIn has an adapter** (`adapters/linkedin.py`, from one real alert). Every other email, and any LinkedIn email in which the adapter finds no jobs, goes through the generic LLM extractor (`extract.py`), which validates its output and drops any URL that does not literally appear in the email. The source is detected from the job URL domain, then the sender. Adapters are registered in `service/app/adapters/__init__.py`.
 
 | Source | Planned ingestion | Notes / to verify |
 |---|---|---|
-| LinkedIn | Job alert emails via Gmail label | No scraping. Alerts usually hold title, company, location, and a link, with little or no description. |
+| LinkedIn | Job alert emails via Gmail label | No scraping. Verified on one real alert (2026-12-27): title, company, location, workplace type and link; no description. Links carry personal tokens, so only `linkedin.com/jobs/view/<id>/` is stored. |
 | Indeed | Job alert emails via Gmail label | Same limits as LinkedIn. Tracking URLs need normalizing before hashing (`normalize.py: TRACKING_PARAMS`; extend after inspecting a sample). |
 | Bayt | Job alert emails; check whether Bayt offers RSS | Verify what the alert contains. |
 | Akhtaboot | Job alert emails; check whether it offers RSS | Verify. A Jordan-focused source, likely high value. |
 | OpenSooq | Unknown | A classifieds site; confirm whether it sends alerts or has a feed. If neither, use the manual paste path. |
 
-**Snippet-only postings:** `description_is_full = false` when the description is under 500 characters. They are scored with lower confidence (x0.85) and the owner can paste the full text through the manual path.
+**Snippet-only postings:** `description_is_full = false` when the description is under 500 characters. They are scored with lower confidence (x0.85) and the owner can paste the full text through the manual path with the same URL; that fills in the stored job and queues it for scoring again.
 
 **Dedupe:** primary key `url_hash`; secondary check on `dedupe_key`, trusted only when company and location are both known.
 
@@ -148,7 +148,7 @@ job-hunt-assistant/
 | # | Milestone | Done when | Status |
 |---|---|---|---|
 | M0 | Scaffold: repo, Docker Compose (n8n + Postgres + service), Ollama models pulled, README | n8n opens, Postgres reachable, `ollama run qwen3:8b` answers, first commit pushed | **verified 2026-12-27**: postgres and service healthy, n8n 3.4.1 opens, /health shows database and ollama true; pushed to a private GitHub repository |
-| M1 | Ingestion: Gmail label + generic extractor -> normalized jobs -> dedupe -> Postgres | A real alert from each source lands as clean rows; re-running creates no duplicates | partly verified: a fake HTML alert (4 jobs) and a pasted posting land as clean rows, resending creates no duplicates, and the 01 mapping + HTTP nodes ran in n8n with a fake Gmail item. Not done: Gmail trigger and real alerts from each source |
+| M1 | Ingestion: Gmail label + generic extractor -> normalized jobs -> dedupe -> Postgres | A real alert from each source lands as clean rows; re-running creates no duplicates | partly verified: a fake HTML alert (4 jobs) and a pasted posting land as clean rows, resending creates no duplicates, and the 01 mapping + HTTP nodes ran in n8n with a fake Gmail item. One real LinkedIn alert (4 jobs) landed correctly through the live service. Not done: Gmail trigger, and real alerts from Indeed, Bayt, Akhtaboot and OpenSooq |
 | M2 | CV profile: structured profile + embedded CV chunks | Profile JSON looks correct on manual review | **verified 2026-12-27**: profile stored through the service and checked field by field against the real CV (known cosmetic issues: some category names listed as skills, a course listed under education) |
 | M3 | Scoring: filters + embeddings + LLM JSON | Every stored job gets a validated score | **verified 2026-12-27 with fake jobs**: all 11 stored jobs got a validated score or a filter reason. Calibration waits for real labels (M6) |
 | M4 | Telegram delivery with Apply / Skip / Draft buttons | Daily digest arrives; button clicks write feedback rows | **verified 2026-12-27 with fake jobs, except the schedule**: digest arrived in Telegram, Apply / Skip / Draft letter worked and wrote feedback rows, and workflow 02 ran successfully in n8n when started by hand. The 08:00 schedule is not activated yet |
@@ -182,3 +182,5 @@ job-hunt-assistant/
 - 2026-12-27: Postgres is published on host port 5433 (`POSTGRES_HOST_PORT`), because the owner's native PostgreSQL 16 already uses 5432. Container-to-container traffic is unchanged.
 - 2026-12-27: httpx request logging is off in the service, because its INFO lines contain full Telegram URLs and therefore the bot token. Found before the first start with a token, so nothing leaked.
 - 2026-12-27: Commits carry no AI co-author lines (owner's decision) and use the owner's GitHub no-reply address.
+- 2026-12-27: First per-source parser (LinkedIn), written against a real sanitized alert. Reason: on that email the LLM extractor missed 1 of 4 jobs, took 35 s and kept links with personal tokens; the parser finds all 4 in under 0.1 s. It falls back to the LLM if it finds nothing.
+- 2026-12-27: Pasting the full text of a job known only from a snippet now updates that job and scores it again. Before, the paste was dropped as a duplicate, so LinkedIn jobs could never get a full description.

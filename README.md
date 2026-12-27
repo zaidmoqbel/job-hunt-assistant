@@ -23,7 +23,7 @@ n8n (daily 08:00) -> POST /score/run:  hard filters -> embedding similarity (pgv
 | Docker Compose, Dockerfile | Running on Windows 11 with Docker Desktop (WSL 2); all services healthy |
 | n8n workflows | Both import into n8n 3.4.1. 02 runs end to end when started by hand; 01 was run with a fake email in place of the Gmail trigger, which itself is untested |
 | Telegram delivery and buttons | Digest, Apply, Skip and Draft letter tested live with fake jobs. The daily 08:00 schedule is not activated yet |
-| Per-source email parsers | **None yet, on purpose**: see "Adding a source" |
+| Per-source email parsers | LinkedIn: written and tested against one real alert. Others: none until a real sample exists, see "Adding a source" |
 
 Real postings, real alert emails and Gmail are still to be tested.
 
@@ -112,7 +112,7 @@ Cover letters cannot invent facts: the model only chooses which CV bullets and s
 
 ## Adding a source (M1)
 
-The generic LLM extractor handles any email, but a hand-written parser is faster and more exact. For each source (LinkedIn, Indeed, Bayt, Akhtaboot, OpenSooq):
+The generic LLM extractor handles any email, but a hand-written parser is faster and more exact. LinkedIn is done (`adapters/linkedin.py`). For each remaining source (Indeed, Bayt, Akhtaboot, OpenSooq):
 
 1. Save one real alert email, sanitized, in `examples/emails/<source>/`.
 2. Write `service/app/adapters/<source>.py` against that file.
