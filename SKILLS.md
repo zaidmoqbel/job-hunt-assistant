@@ -184,3 +184,4 @@ job-hunt-assistant/
 - 2026-12-27: Commits carry no AI co-author lines (owner's decision) and use the owner's GitHub no-reply address.
 - 2026-12-27: First per-source parser (LinkedIn), written against a real sanitized alert. Reason: on that email the LLM extractor missed 1 of 4 jobs, took 35 s and kept links with personal tokens; the parser finds all 4 in under 0.1 s. It falls back to the LLM if it finds nothing.
 - 2026-12-27: Pasting the full text of a job known only from a snippet now updates that job and scores it again. Before, the paste was dropped as a duplicate, so LinkedIn jobs could never get a full description.
+- 2026-12-27: The Gmail trigger now has a search filter (LinkedIn's alert sender or the `job-alerts` label) and includes read emails. Reason: its empty filter would have sent every inbox email to the extractor, and n8n skips read emails by default.

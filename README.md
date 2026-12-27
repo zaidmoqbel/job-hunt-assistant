@@ -77,7 +77,7 @@ Only clicks from your chat id are honoured.
 
 Open <http://localhost:5678>, create the owner account, then **Workflows -> Import from file** for each file in `n8n/workflows/`:
 
-- `01_gmail_ingest.json`: polls Gmail every 15 minutes, sends each alert to `/ingest/email`. After importing, create a Gmail credential (n8n's Google OAuth setup guide walks through it), and pick your `job-alerts` label in the trigger. In Gmail, create a filter that applies that label to the alert emails.
+- `01_gmail_ingest.json`: polls Gmail every 15 minutes and sends each job alert to `/ingest/email`. It only picks up emails from LinkedIn's alert address or with the label `job-alerts`, read or unread; nothing else in the inbox is touched. After importing, create a Gmail OAuth credential (redirect URL `http://localhost:5678/rest/oauth2-credential/callback`; the read-only scope `https://www.googleapis.com/auth/gmail.readonly` should be enough, not tested yet). For other job sites, add a Gmail filter that applies the `job-alerts` label.
 - `02_score_and_digest.json`: every day at 08:00 scores new jobs, then sends the digest.
 
 Test 02 with its **Run now (manual)** trigger (it fails at the digest step until Telegram is configured), then activate each workflow when you are happy. **Before exporting workflows back into git, check that no credentials or tokens are embedded.**

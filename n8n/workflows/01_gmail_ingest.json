@@ -14,11 +14,14 @@
           ]
         },
         "simple": false,
-        "filters": {},
+        "filters": {
+          "q": "{from:jobalerts-noreply@linkedin.com label:job-alerts}",
+          "readStatus": "both"
+        },
         "options": {}
       },
       "id": "a1000000-0000-4000-8000-000000000001",
-      "name": "Gmail Trigger (set your job-alerts label)",
+      "name": "Gmail Trigger (job alerts only)",
       "type": "n8n-nodes-base.gmailTrigger",
       "typeVersion": 1.2,
       "position": [
@@ -61,22 +64,22 @@
     }
   ],
   "connections": {
-    "Gmail Trigger (set your job-alerts label)": {
+    "Map to EmailIn": {
       "main": [
         [
           {
-            "node": "Map to EmailIn",
+            "node": "POST /ingest/email",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Map to EmailIn": {
+    "Gmail Trigger (job alerts only)": {
       "main": [
         [
           {
-            "node": "POST /ingest/email",
+            "node": "Map to EmailIn",
             "type": "main",
             "index": 0
           }
