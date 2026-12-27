@@ -1,0 +1,52 @@
+{
+  "name": "02 - Score new jobs and send the Telegram digest",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "cronExpression", "expression": "0 8 * * *" }]
+        }
+      },
+      "id": "b2000000-0000-4000-8000-000000000001",
+      "name": "Every day at 08:00 (Amman)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://service:8000/score/run?limit=50",
+        "options": { "timeout": 3600000 }
+      },
+      "id": "b2000000-0000-4000-8000-000000000002",
+      "name": "POST /score/run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [320, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://service:8000/digest/send",
+        "options": { "timeout": 120000 }
+      },
+      "id": "b2000000-0000-4000-8000-000000000003",
+      "name": "POST /digest/send",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [640, 0]
+    }
+  ],
+  "connections": {
+    "Every day at 08:00 (Amman)": {
+      "main": [[{ "node": "POST /score/run", "type": "main", "index": 0 }]]
+    },
+    "POST /score/run": {
+      "main": [[{ "node": "POST /digest/send", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "pinData": {}
+}

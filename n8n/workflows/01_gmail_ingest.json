@@ -1,0 +1,54 @@
+{
+  "name": "01 - Gmail job alerts to service",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": { "item": [{ "mode": "everyX", "value": 15, "unit": "minutes" }] },
+        "simple": false,
+        "filters": {},
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000001",
+      "name": "Gmail Trigger (set your job-alerts label)",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Map the Gmail item to the service's EmailIn body. Written defensively because the\n// exact shape of the sender field depends on the node's Simplify setting.\nreturn $input.all().map((item) => {\n  const j = item.json;\n  let sender = '';\n  if (typeof j.from === 'string') sender = j.from;\n  else if (j.from && j.from.text) sender = j.from.text;\n  else if (j.From) sender = String(j.From);\n  return {\n    json: {\n      id: j.id ?? null,\n      sender,\n      subject: j.subject ?? j.Subject ?? '',\n      body_html: j.html ?? null,\n      body_text: j.text ?? j.snippet ?? null,\n    },\n  };\n});"
+      },
+      "id": "a1000000-0000-4000-8000-000000000002",
+      "name": "Map to EmailIn",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [320, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://service:8000/ingest/email",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": { "timeout": 600000 }
+      },
+      "id": "a1000000-0000-4000-8000-000000000003",
+      "name": "POST /ingest/email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [640, 0]
+    }
+  ],
+  "connections": {
+    "Gmail Trigger (set your job-alerts label)": {
+      "main": [[{ "node": "Map to EmailIn", "type": "main", "index": 0 }]]
+    },
+    "Map to EmailIn": {
+      "main": [[{ "node": "POST /ingest/email", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "pinData": {}
+}

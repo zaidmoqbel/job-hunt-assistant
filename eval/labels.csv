@@ -1,0 +1,7 @@
+id,title,company,location,description,label
+1,Junior Python Backend Developer,Example Tech,"Amman, Jordan","Build REST APIs with Python and FastAPI, write SQL queries against PostgreSQL, use Docker and Git. Fresh graduates welcome. Computer engineering or related degree.",good
+2,Graduate Software Engineer,Sample Software Co,"Amman, Jordan","Join our product team. You will write Python and TypeScript, review code, and write unit tests. Familiarity with SQL and REST APIs expected. 0-2 years experience.",good
+3,Junior Data Analyst,Demo Analytics,"Amman, Jordan","Clean datasets, write SQL, build dashboards. Some Python is a plus. Entry level.",maybe
+4,IT Support Technician,Placeholder Services,"Amman, Jordan","First-line support for office staff: printers, accounts, hardware. Basic networking knowledge.",maybe
+5,Sales Representative,Fake Retail,"Amman, Jordan","Meet monthly sales targets, handle walk-in customers, fluent Arabic required.",bad
+6,Senior DevOps Engineer,Fictional Cloud,"Dubai, UAE","8+ years running Kubernetes clusters in production, Terraform, on-call rotation.",bad
