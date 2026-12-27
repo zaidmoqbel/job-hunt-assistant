@@ -21,11 +21,11 @@ n8n (daily 08:00) -> POST /score/run:  hard filters -> embedding similarity (pgv
 | Database schema + the full API flow (CV -> ingest -> dedupe -> score -> digest -> feedback -> summary/letter) | Tested end to end against real Postgres 16 + pgvector, with a **fake** Ollama |
 | Real `qwen3:8b` / `nomic-embed-text` behaviour | Run through the live service with a real CV and **fake** postings: profile, extraction, scores and letters checked by hand. Score calibration still needs real labels |
 | Docker Compose, Dockerfile | Running on Windows 11 with Docker Desktop (WSL 2); all services healthy |
-| n8n workflows | Both import into n8n 3.4.1. 02 runs and reaches the service; 01 was run with a fake email in place of the Gmail trigger, which itself is untested |
-| Telegram delivery and buttons | Not run against the live Telegram API |
+| n8n workflows | Both import into n8n 3.4.1. 02 runs end to end when started by hand; 01 was run with a fake email in place of the Gmail trigger, which itself is untested |
+| Telegram delivery and buttons | Digest, Apply, Skip and Draft letter tested live with fake jobs. The daily 08:00 schedule is not activated yet |
 | Per-source email parsers | **None yet, on purpose**: see "Adding a source" |
 
-Real postings, real alert emails, Gmail and Telegram are still to be tested.
+Real postings, real alert emails and Gmail are still to be tested.
 
 ## Quick start (Windows, PowerShell)
 
