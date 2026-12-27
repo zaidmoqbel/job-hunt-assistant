@@ -1,6 +1,7 @@
 """Ingestion (M1): email/paste/batch -> normalized jobs -> dedupe -> Postgres."""
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 
 import psycopg
@@ -11,6 +12,8 @@ from .extract import email_to_text, extract_jobs
 from .normalize import detect_source
 from .ollama import OllamaClient
 from .schemas import EmailIn, NormalizedJob
+
+log = logging.getLogger("jobhunt.ingest")
 
 
 @dataclass
@@ -37,11 +40,14 @@ def save_jobs(conn: psycopg.Connection, jobs: list[NormalizedJob]) -> IngestResu
 
 
 def parse_email(client: OllamaClient, email: EmailIn) -> list[NormalizedJob]:
-    """Use the source's hand-written adapter if one exists, otherwise the generic LLM extractor."""
+    """Use the source's hand-written adapter if it finds jobs, otherwise the generic LLM extractor."""
     source = detect_source(sender=email.sender)
     adapter = ADAPTERS.get(source)
     if adapter is not None:
-        return adapter(email)
+        jobs = adapter(email)
+        if jobs:
+            return jobs
+        log.warning("the %s adapter found no jobs (layout change?); using the LLM extractor", source)
     return extract_jobs(
         client,
         email_to_text(email),

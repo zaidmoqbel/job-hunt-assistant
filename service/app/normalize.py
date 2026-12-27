@@ -40,6 +40,19 @@ def normalize_url(url: str) -> str:
     return urlunsplit((scheme, host, path, urlencode(query), ""))
 
 
+LINKEDIN_JOB = re.compile(r"https?://(?:[a-z]+\.)?linkedin\.com/(?:comm/)?jobs/view/(?:[^/?#]*-)?(\d+)", re.IGNORECASE)
+
+
+def canonical_job_url(url: str) -> str:
+    """Short public link for a LinkedIn job; other URLs are returned unchanged.
+
+    Links in LinkedIn emails carry per-recipient tokens (otpToken, midToken...). They must not be
+    stored or forwarded, and they differ in every email, which would also defeat dedupe.
+    """
+    m = LINKEDIN_JOB.match(url.strip())
+    return f"https://www.linkedin.com/jobs/view/{m.group(1)}/" if m else url
+
+
 def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 

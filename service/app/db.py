@@ -42,6 +42,15 @@ def insert_job(conn: psycopg.Connection, job: NormalizedJob) -> tuple[str, bool]
     else:
         existing = conn.execute("SELECT id FROM jobs WHERE url_hash = %s", (uh,)).fetchone()
     if existing:
+        if job.description_is_full:
+            # The full posting arrived for a job known only from an email snippet: keep the text
+            # and score it again. Jobs already applied to, skipped or filtered keep their status.
+            conn.execute(
+                """UPDATE jobs SET description = %s, description_is_full = true,
+                          status = CASE WHEN status IN ('scored', 'sent') THEN 'new' ELSE status END
+                   WHERE id = %s AND NOT description_is_full""",
+                (job.description, existing["id"]),
+            )
         return str(existing["id"]), False
     row = conn.execute(
         """INSERT INTO jobs (source, source_job_id, url, url_hash, dedupe_key, title, company, location,

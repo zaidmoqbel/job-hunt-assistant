@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from html.parser import HTMLParser
 
-from .normalize import detect_source
+from .normalize import canonical_job_url, detect_source
 from .ollama import OllamaClient
 from .schemas import EmailIn, ExtractionResult, NormalizedJob
 
@@ -92,6 +92,7 @@ def extract_jobs(
         # Anti-hallucination check: a URL that is not in the source text was invented.
         if url and not forced_url and url not in source_text:
             url = None
+        url = canonical_job_url(url) if url else None
         description = (item.description or "").strip()
         try:
             jobs.append(

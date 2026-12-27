@@ -128,6 +128,24 @@ def test_paste_and_batch(client, fake):
     assert c.post("/ingest/batch", json=batch).json()["duplicates"] == 1
 
 
+def test_pasting_full_text_upgrades_a_snippet_and_rescores(client, fake):
+    c, _ = client
+    c.post("/cv", json={"text": CV_TEXT})
+    snippet = {"source": "linkedin", "title": "Junior Dev", "company": "Acme", "location": "Amman",
+               "url": "https://www.linkedin.com/jobs/view/123/"}
+    c.post("/ingest/batch", json=[snippet])
+    c.post("/score/run")
+    fake.extraction = ExtractionResult(jobs=[ExtractedJob(title="Junior Dev", company="Acme", location="Amman")])
+    text = "Junior Dev at Acme in Amman. Python and SQL. " * 5
+    paste = {"text": text, "url": "https://www.linkedin.com/comm/jobs/view/123/?otpToken=secret"}
+    assert c.post("/ingest/paste", json=paste).json()["duplicates"] == 1
+    job, = c.get("/jobs").json()
+    assert job["description_is_full"] is True and job["description"] == text
+    assert job["status"] == "new" and c.post("/score/run").json()["counts"] == {"scored": 1}
+    c.post("/ingest/paste", json=paste)                       # pasting again changes nothing
+    assert c.get("/jobs").json()[0]["status"] == "scored"
+
+
 def test_embedding_similarity_orders_by_relevance(client, fake, pg_url):
     c, s = client
     c.post("/cv", json={"text": CV_TEXT})

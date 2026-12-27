@@ -18,8 +18,9 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from ..schemas import EmailIn, NormalizedJob
+from . import linkedin
 
 Adapter = Callable[[EmailIn], list[NormalizedJob]]
 
-# source name -> adapter. Empty on purpose until real samples exist.
-ADAPTERS: dict[str, Adapter] = {}
+# source name -> adapter. Only sources with a real sample in examples/emails/ belong here.
+ADAPTERS: dict[str, Adapter] = {"linkedin": linkedin.parse}
