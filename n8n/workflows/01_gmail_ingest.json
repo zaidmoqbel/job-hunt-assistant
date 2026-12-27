@@ -1,9 +1,18 @@
 {
+  "id": "wejqAvuYjyH9zFPq",
   "name": "01 - Gmail job alerts to service",
   "nodes": [
     {
       "parameters": {
-        "pollTimes": { "item": [{ "mode": "everyX", "value": 15, "unit": "minutes" }] },
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyX",
+              "value": 15,
+              "unit": "minutes"
+            }
+          ]
+        },
         "simple": false,
         "filters": {},
         "options": {}
@@ -12,7 +21,10 @@
       "name": "Gmail Trigger (set your job-alerts label)",
       "type": "n8n-nodes-base.gmailTrigger",
       "typeVersion": 1.2,
-      "position": [0, 0]
+      "position": [
+        0,
+        0
+      ]
     },
     {
       "parameters": {
@@ -22,7 +34,10 @@
       "name": "Map to EmailIn",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [320, 0]
+      "position": [
+        320,
+        0
+      ]
     },
     {
       "parameters": {
@@ -31,24 +46,47 @@
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($json) }}",
-        "options": { "timeout": 600000 }
+        "options": {
+          "timeout": 600000
+        }
       },
       "id": "a1000000-0000-4000-8000-000000000003",
       "name": "POST /ingest/email",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [640, 0]
+      "position": [
+        640,
+        0
+      ]
     }
   ],
   "connections": {
     "Gmail Trigger (set your job-alerts label)": {
-      "main": [[{ "node": "Map to EmailIn", "type": "main", "index": 0 }]]
+      "main": [
+        [
+          {
+            "node": "Map to EmailIn",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Map to EmailIn": {
-      "main": [[{ "node": "POST /ingest/email", "type": "main", "index": 0 }]]
+      "main": [
+        [
+          {
+            "node": "POST /ingest/email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": false,
-  "settings": { "executionOrder": "v1" },
+  "settings": {
+    "executionOrder": "v1"
+  },
   "pinData": {}
 }
