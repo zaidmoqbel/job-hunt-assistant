@@ -133,7 +133,7 @@ pytest                      # unit tests; database tests are skipped
 Database tests need a disposable Postgres with pgvector (they wipe the `public` schema):
 
 ```powershell
-$env:TEST_DATABASE_URL = "postgresql://user:pass@localhost:5433/scratch"
+$env:TEST_DATABASE_URL = "postgresql://user:pass@localhost:5434/scratch"
 pytest
 ```
 
