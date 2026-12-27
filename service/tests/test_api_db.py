@@ -146,6 +146,28 @@ def test_pasting_full_text_upgrades_a_snippet_and_rescores(client, fake):
     assert c.get("/jobs").json()[0]["status"] == "scored"
 
 
+def test_digest_once_per_day(client, fake, monkeypatch):
+    from dataclasses import replace
+
+    c, s = client
+    bot = FakeBot()
+    monkeypatch.setattr("app.main.TelegramBot", lambda settings: bot)
+    app.dependency_overrides[get_settings] = lambda: replace(s, telegram_token="t", telegram_chat_id="42")
+    send = lambda: c.post("/digest/send", params={"once_per_day": True}).json()   # noqa: E731
+
+    def add(n):
+        c.post("/ingest/batch", json=[{"source": "manual", "title": f"Dev {n}", "company": "Acme", "location": "Amman"}])
+        c.post("/score/run")
+
+    c.post("/cv", json={"text": CV_TEXT})
+    assert send()["skipped"] == "no new matches" and bot.sent == []   # quiet, and today is not used up
+    add(1)
+    assert send() == {"sent": 1}
+    add(2)
+    assert send()["skipped"] == "already sent today"
+    assert c.post("/digest/send").json() == {"sent": 1}                # sending by hand always works
+
+
 def test_embedding_similarity_orders_by_relevance(client, fake, pg_url):
     c, s = client
     c.post("/cv", json={"text": CV_TEXT})

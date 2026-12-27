@@ -204,6 +204,10 @@ def kv_set(conn: psycopg.Connection, key: str, value: str) -> None:
     )
 
 
+def today_in_amman(conn: psycopg.Connection) -> str:
+    return conn.execute("SELECT (now() AT TIME ZONE 'Asia/Amman')::date::text AS d").fetchone()["d"]
+
+
 def json_default(o: Any) -> str:
     """For json.dumps of rows containing datetimes/UUIDs."""
     return str(o)

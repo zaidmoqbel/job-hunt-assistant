@@ -150,11 +150,24 @@ def preview_digest(conn=Depends(get_conn), settings: Settings = Depends(get_sett
 
 
 @app.post("/digest/send")
-def send_digest_now(conn=Depends(get_conn), settings: Settings = Depends(get_settings)):
+def send_digest_now(once_per_day: bool = False, conn=Depends(get_conn), settings: Settings = Depends(get_settings)):
+    """Send the top unsent matches.
+
+    With once_per_day (used by the n8n schedule, which calls often because the PC is not always on)
+    nothing is sent if a digest already went out today or if there is nothing new.
+    """
     if not settings.telegram_enabled:
         raise HTTPException(503, "Telegram is not configured: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env")
+    today = db.today_in_amman(conn)
+    if once_per_day:
+        if db.kv_get(conn, "last_digest_date") == today:
+            return {"sent": 0, "skipped": "already sent today"}
+        if not db.top_unsent(conn, 1, settings.digest_min_score):
+            return {"sent": 0, "skipped": "no new matches"}
     try:
         sent = send_digest(conn, TelegramBot(settings), settings)
+        if sent:
+            db.kv_set(conn, "last_digest_date", today)
     except RuntimeError as e:
         raise HTTPException(502, str(e))
     return {"sent": sent}
