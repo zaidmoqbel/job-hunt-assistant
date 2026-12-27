@@ -147,7 +147,7 @@ job-hunt-assistant/
 
 | # | Milestone | Done when | Status |
 |---|---|---|---|
-| M0 | Scaffold: repo, Docker Compose (n8n + Postgres + service), Ollama models pulled, README | n8n opens, Postgres reachable, `ollama run qwen3:8b` answers, first commit pushed | **verified 2026-12-27 except the push**: postgres and service healthy, n8n 3.4.1 opens, /health shows database and ollama true; waiting for a GitHub repository |
+| M0 | Scaffold: repo, Docker Compose (n8n + Postgres + service), Ollama models pulled, README | n8n opens, Postgres reachable, `ollama run qwen3:8b` answers, first commit pushed | **verified 2026-12-27**: postgres and service healthy, n8n 3.4.1 opens, /health shows database and ollama true; pushed to a private GitHub repository |
 | M1 | Ingestion: Gmail label + generic extractor -> normalized jobs -> dedupe -> Postgres | A real alert from each source lands as clean rows; re-running creates no duplicates | partly verified: a fake HTML alert (4 jobs) and a pasted posting land as clean rows, resending creates no duplicates, and the 01 mapping + HTTP nodes ran in n8n with a fake Gmail item. Not done: Gmail trigger and real alerts from each source |
 | M2 | CV profile: structured profile + embedded CV chunks | Profile JSON looks correct on manual review | **verified 2026-12-27**: profile stored through the service and checked field by field against the real CV (known cosmetic issues: some category names listed as skills, a course listed under education) |
 | M3 | Scoring: filters + embeddings + LLM JSON | Every stored job gets a validated score | **verified 2026-12-27 with fake jobs**: all 11 stored jobs got a validated score or a filter reason. Calibration waits for real labels (M6) |
@@ -181,3 +181,4 @@ job-hunt-assistant/
 - 2026-12-27: n8n 3.4.1 imports and runs both workflows with their existing node versions. Workflow 02 gained a "Run now (manual)" trigger (needed by `n8n execute`, useful for testing), and both files have fixed ids so re-importing updates instead of duplicating. The Gmail trigger itself is untested (needs a Google credential).
 - 2026-12-27: Postgres is published on host port 5433 (`POSTGRES_HOST_PORT`), because the owner's native PostgreSQL 16 already uses 5432. Container-to-container traffic is unchanged.
 - 2026-12-27: httpx request logging is off in the service, because its INFO lines contain full Telegram URLs and therefore the bot token. Found before the first start with a token, so nothing leaked.
+- 2026-12-27: Commits carry no AI co-author lines (owner's decision) and use the owner's GitHub no-reply address.
