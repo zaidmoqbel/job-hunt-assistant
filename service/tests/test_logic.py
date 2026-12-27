@@ -9,7 +9,7 @@ from app.cv import MAX_CHUNK_CHARS, extract_profile, split_cv, years_from_roles
 from app.digest import build_keyboard, format_job_message
 from app.extract import extract_jobs, html_to_text
 from app.letter import draft_cover_letter, format_summary
-from app.scoring import SIM_HIGH, SIM_LOW, embedding_to_score, final_score, grounded_skills
+from app.scoring import SIM_HIGH, SIM_LOW, embedding_to_score, final_score, grounded_skills, judge
 from app.schemas import ExtractedJob, ExtractionResult
 from app.telegram import parse_callback_data
 from app.ollama import OllamaClient, LLMOutputError, strip_think
@@ -50,6 +50,16 @@ def test_grounded_skills_drops_cv_dump():
     job = "Data Analyst. Write SQL, build REST APIs in C++. Some Python is a plus."
     assert grounded_skills(["SQL", "Next.js", "RESTful APIs", "python", "Python", "C#", "C++", "Jira"], job) == [
         "SQL", "RESTful APIs", "python", "C++"]
+
+
+def test_judge_never_claims_skills_the_cv_lacks(fake):
+    """Real case: 'Java' was reported as matched because the CV says JavaScript."""
+    fake.judgement = LLMJudgement(matched_skills=["Java", "React", "JavaScript", "hybrid retrieval"],
+                                  missing_skills=["React.js", "Node.js"], location_ok=True, reasoning="r", score=70)
+    profile = {"skills": ["JavaScript", "React", "hybrid retrieval"]}
+    job = {"title": "Engineer (Java, Node.js & React.js)", "company": "Acme", "location": "Amman", "description": "Workplace: Hybrid"}
+    j = judge(fake, profile, job)
+    assert j.matched_skills == ["React"] and j.missing_skills == ["Java", "Node.js"]
 
 
 # ---- CV chunking ---------------------------------------------------------------------

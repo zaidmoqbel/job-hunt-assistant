@@ -20,7 +20,7 @@ from .schemas import LLMJudgement, NormalizedJob
 
 log = logging.getLogger("jobhunt.scoring")
 
-PROMPT_VERSION = "judge-v2"
+PROMPT_VERSION = "judge-v3"
 
 # Cosine similarity of nomic-embed-text between a CV chunk and a job text typically lands
 # in a narrow band. These two numbers stretch that band to 0-100. Measured 2026-12-27 on the
@@ -84,7 +84,8 @@ def job_text(job: NormalizedJob | dict, limit: int = 3500) -> str:
 
 
 _WORD = re.compile(r"[^\W_]+[+#]*")
-_GENERIC = {"and", "the", "with", "for", "skills", "skill", "experience", "knowledge", "basic", "tools"}
+_GENERIC = {"and", "the", "with", "for", "skills", "skill", "experience", "knowledge", "basic", "tools", "js",
+            "workplace", "hybrid", "remote"}
 
 
 def _words(text: str) -> set[str]:
@@ -92,9 +93,12 @@ def _words(text: str) -> set[str]:
 
 
 def _same_word(a: str, b: str) -> bool:
-    """Equal, or one starts with the other ("rest"/"restful", "api"/"apis"). Short words must be equal."""
+    """Equal, or the same stem with a short ending ("rest"/"restful", "api"/"apis").
+
+    The ending is limited to 3 letters so that "java" does not match "javascript".
+    """
     short, long = sorted((a, b), key=len)
-    return a == b or (len(short) >= 3 and long.startswith(short))
+    return a == b or (len(short) >= 3 and long.startswith(short) and len(long) - len(short) <= 3)
 
 
 def grounded_skills(skills: list[str], text: str) -> list[str]:
@@ -118,10 +122,17 @@ def judge(client: OllamaClient, profile: dict, job: dict) -> LLMJudgement:
     )
     judgement, _ = client.chat_validated(LLMJudgement, JUDGE_PROMPT, user)
     text = job_text(job)
-    judgement.matched_skills = grounded_skills(judgement.matched_skills, text)
-    # A skill already matched, or listed in the profile, cannot be missing.
-    known = {s.casefold() for s in [*judgement.matched_skills, *(profile.get("skills") or [])]}
-    judgement.missing_skills = [s for s in grounded_skills(judgement.missing_skills, text) if s.casefold() not in known]
+    # "Matched" must be in the job AND in the CV; if only the job has it, it is really missing.
+    asked = grounded_skills(judgement.matched_skills, text)
+    judgement.matched_skills = grounded_skills(asked, json.dumps(profile, ensure_ascii=False))
+    not_in_cv = [s for s in asked if s not in judgement.matched_skills]
+    # A skill already matched, or made only of words from the CV's skills ("React.js"), is not missing.
+    matched = {s.casefold() for s in judgement.matched_skills}
+    cv_words = _words(" ".join(profile.get("skills") or []))
+    judgement.missing_skills = [
+        s for s in grounded_skills(not_in_cv + judgement.missing_skills, text)
+        if s.casefold() not in matched and not _words(s) <= cv_words
+    ]
     return judgement
 
 
