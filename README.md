@@ -31,6 +31,8 @@ Real LinkedIn alerts were read from Gmail through n8n and scored. Still to be te
 
 Prerequisites: Docker Desktop (needs WSL 2: `wsl --install --no-distribution`, then restart), Ollama running on the host, Python 3.11+ (only for the helper scripts and eval).
 
+To have it run after every sign-in, turn on **Start Docker Desktop when you sign in** in Docker Desktop's settings. Start Docker Desktop for the first time from the Start menu, not from inside a packaged (Microsoft Store style) app: Windows can hide such an app's files and startup entries from everything else.
+
 ```powershell
 # 1. Models
 ollama pull qwen3:8b
