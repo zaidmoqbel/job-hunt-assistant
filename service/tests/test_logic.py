@@ -260,6 +260,15 @@ def test_letter_always_includes_work_experience(fake):
     assert draft_cover_letter(fake, profile, {"title": "Dev"})["facts"] == ["a1", "Wrote docs"]
 
 
+def test_letter_company_name_is_not_a_skill_and_dots_are_not_doubled(fake):
+    """Real case: "at Nextwo Co.. " and Next.js listed because of the company name."""
+    fake.plan = LetterPlan(fact_numbers=[1], skills=["Next.js", "AI agents"])
+    profile = {"skills": ["Next.js", "AI agents"], "roles": [{"title": "Dev", "highlights": ["Built it"]}]}
+    letter = draft_cover_letter(fake, profile, {"title": "AI Engineer", "company": "Nextwo Co."})["letter"]
+    assert "at Nextwo Co.\n" in letter and "Co.." not in letter
+    assert "Relevant skills: AI agents." in letter
+
+
 def test_letter_warns_when_nothing_was_selected(fake):
     fake.plan = LetterPlan(fact_numbers=[7])
     assert draft_cover_letter(fake, {"skills": []}, {"title": "Dev"})["warnings"]
