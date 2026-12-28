@@ -20,7 +20,7 @@ from .schemas import LLMJudgement, NormalizedJob
 
 log = logging.getLogger("jobhunt.scoring")
 
-PROMPT_VERSION = "judge-v4"
+PROMPT_VERSION = "judge-v5"
 
 # Cosine similarity of nomic-embed-text between a CV chunk and a job text typically lands
 # in a narrow band. These two numbers stretch that band to 0-100. Measured 2026-12-27 on the
@@ -116,26 +116,58 @@ def grounded_skills(skills: list[str], text: str, *, every_word: bool = False) -
     return list(kept.values())
 
 
+def stated_matches(skills: list[str], text: str) -> list[str]:
+    """CV skills the posting names, found by code alone.
+
+    Skipped: names with a dot unless written exactly ("next generation" is not Next.js), and
+    "X and Y" entries, which are usually CV headings ("Programming and Data").
+    """
+    candidates = [s for s in skills if " and " not in s and ("." not in s or s.casefold() in text.casefold())]
+    return grounded_skills(candidates, text, every_word=True)
+
+
+# Every posting asks for these and no CV proves them, so they are noise in a list of gaps.
+_SOFT = re.compile(r"analytical|curios|initiative|communicat|team|\blearn|documentation|explain|problem.solving|"
+                   r"\bability|motivat|time management|attention to detail|interpersonal", re.I)
+_LACK = re.compile(r"\b(lack|lacks|lacking|missing|without|no experience|not have|not show|not mention)\b", re.I)
+
+
+def drop_false_gaps(reasoning: str, has: list[str]) -> str:
+    """Remove sentences saying the candidate lacks a skill that code found in the CV."""
+    kept = [s for s in re.split(r"(?<=[.!?])\s+", reasoning)
+            if not (_LACK.search(s) and stated_matches(has, s))]
+    return " ".join(kept)
+
+
 def judge(client: OllamaClient, profile: dict, job: dict) -> LLMJudgement:
     snippet_note = "" if job.get("description_is_full") else "\nNOTE: only a short email snippet is available for this job."
-    user = (
-        f"CANDIDATE PROFILE (JSON):\n{json.dumps(profile, ensure_ascii=False)}\n\n"
-        f"JOB POSTING:\n{job_text(job)}{snippet_note}"
-    )
-    judgement, _ = client.chat_validated(LLMJudgement, JUDGE_PROMPT, user, max_tokens=1000)
     # Without the company name: "Nextwo" is not a mention of Next.js.
     text = f"{job['title']}\n{job.get('description') or ''}"
+    # The 8B model sometimes says a skill is missing although the CV lists it, so code checks first.
+    verified = stated_matches(profile.get("skills") or [], text)
+    known = (f"\n\nALREADY CHECKED, the candidate HAS these skills from the posting (never call them missing): "
+             f"{', '.join(verified)}") if verified else ""
+    user = (
+        f"CANDIDATE PROFILE (JSON):\n{json.dumps(profile, ensure_ascii=False)}\n\n"
+        f"JOB POSTING:\n{job_text(job)}{snippet_note}{known}"
+    )
+    judgement, _ = client.chat_validated(LLMJudgement, JUDGE_PROMPT, user, max_tokens=1000)
     # "Matched" must be in the job AND in the CV; if only the job has it, it is really missing.
     asked = grounded_skills(judgement.matched_skills, text)
-    judgement.matched_skills = grounded_skills(asked, json.dumps(profile, ensure_ascii=False), every_word=True)
+    judgement.matched_skills = grounded_skills(
+        verified + grounded_skills(asked, json.dumps(profile, ensure_ascii=False), every_word=True), text)
     not_in_cv = [s for s in asked if s not in judgement.matched_skills]
     # A skill already matched, or made only of words from the CV's skills ("React.js"), is not missing.
     matched = {s.casefold() for s in judgement.matched_skills}
     cv_words = _words(" ".join(profile.get("skills") or []))
+    languages = _words(" ".join(profile.get("languages") or []))
     judgement.missing_skills = [
         s for s in grounded_skills(not_in_cv + judgement.missing_skills, text)
         if s.casefold() not in matched and not _words(s) <= cv_words
+        and not _SOFT.search(s) and not _words(s) & languages
     ]
+    judgement.reasoning = drop_false_gaps(
+        judgement.reasoning, (profile.get("skills") or []) + (profile.get("languages") or []))
     return judgement
 
 

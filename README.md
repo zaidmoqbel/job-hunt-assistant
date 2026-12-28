@@ -113,7 +113,7 @@ Interactive docs: <http://localhost:8000/docs>.
 3. **LLM judgement**: `qwen3:8b` returns strict JSON (score, matched/missing skills, seniority fit, location check, reasoning). Output is validated with Pydantic and retried once; on a second failure the job is scored on embeddings alone, marked low confidence, and the failure is logged.
 4. **Final score** = `0.3 * embedding + 0.7 * LLM`, times `0.85` when only an email snippet (not the full posting) was available. The weights are starting estimates and the similarity band (`SIM_LOW`/`SIM_HIGH` in `scoring.py`) was measured on invented postings; tune both with the evaluation.
 
-Prompts are versioned (`judge-v4`) and every score row stores the model and prompt version, so results stay comparable.
+Prompts are versioned (`judge-v5`) and every score row stores the model and prompt version, so results stay comparable.
 
 Cover letters cannot invent facts: the model only chooses which CV bullets and skills fit the posting, and code writes the letter with those bullets word for word. The result is plain, so treat it as a draft and add your own voice.
 

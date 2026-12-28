@@ -111,7 +111,7 @@ Current state: **LinkedIn has an adapter** (`adapters/linkedin.py`, from one rea
 
 The model lists matched/missing skills first and gives the score last; code then checks them: matched skills must appear in both the job and the CV, missing ones only in the job.
 
-Prompt version: `judge-v4`. Digest: top 10 unsent jobs with final score >= 50.
+Prompt version: `judge-v5`. Digest: top 10 unsent jobs with final score >= 50.
 
 ## 10. Evaluation (M6)
 
@@ -195,3 +195,4 @@ job-hunt-assistant/
 - 2026-12-28: Nothing ran after the PC was turned on. Docker Desktop had been first started from inside a packaged app, so Windows kept its data and its startup entry in that app's private area and never started it at sign-in. Fixed by backing up Postgres and n8n (restore tested), starting Docker normally, and restoring; row counts match and the startup entry is now visible to Windows. A real restart has not been tested yet.
 - 2026-12-28: Prepared applications added after the owner pointed out that ranking alerts they already receive saves little work. Apply now prepares a letter, form answers and (if the posting gives an address) an unsent email with the CV; a separate "I applied" button records it, because Apply used to mark a job as applied without doing anything. Nothing is submitted automatically: LinkedIn forbids it, and wrong form answers would go out in the owner's name. The bot also accepts pasted postings.
 - 2026-12-28: Letters always include at least one fact from a real job; the model had chosen only projects.
+- 2026-12-28: First real full description (pasted by the owner through Telegram) and CV PDF processed; the letter contained only CV text. `judge-v5`: the model claimed the candidate lacked Git, SQL and Linux although the CV lists them, so code now matches CV skills against the posting first, tells the model, and removes sentences that contradict it. Soft skills and CV languages no longer appear as gaps, and the list is labelled "Not in your CV".

@@ -16,7 +16,7 @@ def format_job_message(job: dict, score: dict) -> str:
         f"Score {score['final_score']:.0f}/100  (LLM {llm if llm is not None else 'n/a'}, "
         f"similarity {emb:.2f})" if emb is not None else f"Score {score['final_score']:.0f}/100",
         f"Matches: {matched}",
-        f"Missing: {missing}",
+        f"Not in your CV: {missing}",
     ]
     if score.get("reasoning"):
         parts.append(score["reasoning"])

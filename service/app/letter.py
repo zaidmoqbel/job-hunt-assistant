@@ -33,7 +33,7 @@ def format_summary(job: dict, score: dict | None) -> str:
         f"{job['title']} at {job.get('company') or 'unknown company'}",
         f"Score: {score['final_score']:.0f}/100 (confidence: {score['confidence']})",
         f"Why you match: {matched}",
-        f"What's missing: {missing}",
+        f"Not in your CV: {missing}",
     ]
     if score.get("seniority_fit"):
         lines.append(f"Seniority fit: {score['seniority_fit']}")

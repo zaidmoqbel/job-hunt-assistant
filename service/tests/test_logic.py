@@ -72,6 +72,24 @@ def test_judge_ignores_accidental_word_matches(fake):
     assert j.matched_skills == [] and j.missing_skills == ["Penetration Testing"]
 
 
+def test_judge_never_calls_a_cv_skill_missing(fake):
+    """Real case: the model said the candidate lacks Git, SQL and Linux, all listed in the CV."""
+    fake.judgement = LLMJudgement(
+        matched_skills=["Python"], missing_skills=["Git", "Linux", "Docker", "curiosity", "ability to learn new tools",
+                                                   "good command of English"], location_ok=True, score=74,
+        reasoning="Python fits well. However, the candidate lacks Git, SQL and Linux. They lack Docker.")
+    profile = {"skills": ["Python", "SQL", "Git", "Linux", "Next.js", "RESTful APIs", "Programming and Data", "Jira"],
+               "languages": ["Arabic", "English"]}
+    job = {"title": "AI Engineer", "description": "The next generation of AI. Python programming, Git, SQL, data, "
+                                                  "REST APIs, Linux tools. Docker is a plus. Curiosity, "
+                                                  "ability to learn new tools, good command of English."}
+    j = judge(fake, profile, job)
+    assert j.matched_skills == ["Python", "SQL", "Git", "Linux", "RESTful APIs"]
+    assert j.missing_skills == ["Docker"]
+    assert j.reasoning == "Python fits well. They lack Docker."
+    assert "Python, SQL, Git, Linux, RESTful APIs" in fake.calls[-1][1]
+
+
 # ---- CV chunking ---------------------------------------------------------------------
 
 CV = """Jane Doe
