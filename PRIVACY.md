@@ -15,7 +15,7 @@ Everything is stored on the user's own computer:
 
 ## How it is used and shared
 - Jobs are compared with the user's CV by an AI model running on the same computer. Gmail data is not sent to any online AI service and is not used to train AI models.
-- Details of matching jobs are sent to the user's own private Telegram chat, so Telegram processes those messages.
+- Details of matching jobs and prepared applications (cover letter and form answers) are sent to the user's own private Telegram chat, so Telegram processes those messages. If the user sends their CV or form answers to the bot, Telegram processes them too; the answers and a reference to the CV file are stored in the local database.
 - Data is not sold, used for advertising, or shared with anyone else.
 
 The use of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.

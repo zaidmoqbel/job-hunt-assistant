@@ -47,7 +47,7 @@ Manual paste (scripts/add_job.py) -> POST /ingest/paste -----------┼-> extract
 RSS feeds (future n8n flow) -> POST /ingest/batch ------------------┘
                                                       │
 n8n (02, daily) -> POST /score/run: hard filters -> embedding sim -> LLM judgement (JSON) -> final score
-               -> POST /digest/send -> Telegram (Apply / Skip / Draft letter) -> service polls button clicks -> feedback rows
+               -> POST /digest/send -> Telegram (Apply / Skip) -> service polls button clicks -> feedback rows
 ```
 
 n8n orchestrates. Python holds the matching logic so it can be unit-tested and evaluated outside n8n.
@@ -193,3 +193,5 @@ job-hunt-assistant/
 - 2026-12-27: PRIVACY.md added so the Google app can be published, which should end the 7-day credential expiry.
 - 2026-12-27: Google app published (unverified, personal use) and Gmail reconnected. The new credential reads Gmail, is read-only, and Google reports no refresh-token expiry for it. Final proof is that it still works after 2027-01-03.
 - 2026-12-28: Nothing ran after the PC was turned on. Docker Desktop had been first started from inside a packaged app, so Windows kept its data and its startup entry in that app's private area and never started it at sign-in. Fixed by backing up Postgres and n8n (restore tested), starting Docker normally, and restoring; row counts match and the startup entry is now visible to Windows. A real restart has not been tested yet.
+- 2026-12-28: Prepared applications added after the owner pointed out that ranking alerts they already receive saves little work. Apply now prepares a letter, form answers and (if the posting gives an address) an unsent email with the CV; a separate "I applied" button records it, because Apply used to mark a job as applied without doing anything. Nothing is submitted automatically: LinkedIn forbids it, and wrong form answers would go out in the owner's name. The bot also accepts pasted postings.
+- 2026-12-28: Letters always include at least one fact from a real job; the model had chosen only projects.

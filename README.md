@@ -1,6 +1,6 @@
 # Job-Hunt Assistant
 
-A local-first assistant that ranks job postings in Amman, Jordan against my CV and sends the best matches to Telegram, with a "why you match / what's missing" summary and a cover-letter draft on demand.
+A local-first assistant that ranks job postings in Amman, Jordan against my CV and sends the best matches to Telegram, with a "why you match / what's missing" summary and a prepared application (letter, form answers, ready email) on demand. It never applies by itself.
 
 Everything runs on my own machine: **n8n** orchestrates, **Ollama** (`qwen3:8b` + `nomic-embed-text`) does the language work, **Postgres + pgvector** stores jobs and CV embeddings, and a small **FastAPI service** holds the matching logic so it can be unit-tested and evaluated outside n8n.
 
@@ -9,7 +9,7 @@ Gmail alerts (label) -> n8n -> POST /ingest/email -> LLM extraction -> normalize
 Manual paste (scripts/add_job.py) ---------^                                   |
                                                                                 v
 n8n (once a day) -> POST /score/run:  hard filters -> embedding similarity (pgvector) -> LLM judgement (JSON)
-                  -> POST /digest/send -> Telegram: [Apply] [Skip] [Draft letter]
+                  -> POST /digest/send -> Telegram: [Apply] [Skip]
                                               ^ button clicks handled by the service (long polling)
 ```
 
@@ -22,7 +22,7 @@ n8n (once a day) -> POST /score/run:  hard filters -> embedding similarity (pgve
 | Real `qwen3:8b` / `nomic-embed-text` behaviour | Run through the live service with a real CV and **fake** postings: profile, extraction, scores and letters checked by hand. Score calibration still needs real labels |
 | Docker Compose, Dockerfile | Running on Windows 11 with Docker Desktop (WSL 2); all services healthy |
 | n8n workflows | Both import into n8n 3.4.1. 02 runs end to end when started by hand; 01's steps ran on real LinkedIn alerts read from Gmail; both workflows are active, and the automatic Gmail check was seen running |
-| Telegram delivery and buttons | Digest, Apply, Skip and Draft letter tested live; a digest of real LinkedIn jobs was sent by running workflow 02 by hand |
+| Telegram delivery and buttons | Digest and buttons tested live. Prepared applications: one sent live for a real job (title only), full postings and the ready email run with the real model on a **fake** posting; a digest of real LinkedIn jobs was sent by running workflow 02 by hand |
 | Per-source email parsers | LinkedIn: written and tested against one real alert. Others: none until a real sample exists, see "Adding a source" |
 
 Real LinkedIn alerts were read from Gmail through n8n and scored. Still to be tested: the scheduled runs, other job sites, and score quality on labelled real postings.
@@ -71,7 +71,12 @@ Invoke-RestMethod http://localhost:8000/digest     # preview of what Telegram wo
 1. In Telegram, message **@BotFather**, send `/newbot`, copy the token into `TELEGRAM_BOT_TOKEN` in `.env`.
 2. Send any message to your new bot. Leave `TELEGRAM_CHAT_ID` empty for now and open `https://api.telegram.org/bot<TOKEN>/getUpdates` in a browser. Your chat id is `result[0].message.chat.id`. (Do this *before* setting the chat id: once both values are set the service starts polling and a second `getUpdates` caller would conflict.)
 3. Put the id in `TELEGRAM_CHAT_ID`, then `docker compose up -d` to apply.
-4. `Invoke-RestMethod -Method Post http://localhost:8000/digest/send` sends the digest. Buttons: **Apply** / **Skip** record feedback, **Draft letter** replies with a summary and a cover letter.
+4. `Invoke-RestMethod -Method Post http://localhost:8000/digest/send` sends the digest. **Apply** prepares the application: summary, cover letter, form answers and, if the posting gives an email address, a ready email (`.eml`) with your CV attached. You check it, send it yourself and press **I applied**. **Skip** hides the job.
+
+You can also write to the bot:
+- Paste a whole job posting to get an application for a job you found yourself, or reply to the bot's question with a known job's description.
+- Send your CV once as a PDF, so it can be attached to ready emails.
+- `/set salary 500 JOD` saves a form answer (also `phone`, `email`, `notice`, `permit`, `links`); `/answers` lists them. Unknown answers are shown as missing, never guessed.
 
 Only clicks from your chat id are honoured.
 
