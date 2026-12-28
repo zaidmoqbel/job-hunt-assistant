@@ -21,7 +21,7 @@ def format_job_message(job: dict, score: dict) -> str:
     if score.get("reasoning"):
         parts.append(score["reasoning"])
     if not job.get("description_is_full"):
-        parts.append("(email snippet only; paste the full posting for a firmer score)")
+        parts.append("(email snippet only; press Apply to add the full posting)")
     text = "\n".join(parts)
     return text[:MAX_TELEGRAM_CHARS]
 
@@ -31,11 +31,17 @@ def build_keyboard(job_id: str, url: str | None) -> dict:
     rows: list[list[dict]] = [[
         {"text": "Apply", "callback_data": f"apply:{job_id}"},
         {"text": "Skip", "callback_data": f"skip:{job_id}"},
-        {"text": "Draft letter", "callback_data": f"draft:{job_id}"},
     ]]
     if url and url.startswith(("http://", "https://")):
         rows.append([{"text": "Open posting", "url": url}])
     return {"inline_keyboard": rows}
+
+
+def build_applied_keyboard(job_id: str, url: str | None) -> dict:
+    """Shown under a prepared application: only the owner knows whether it was really sent."""
+    keyboard = build_keyboard(job_id, url)
+    keyboard["inline_keyboard"][0][0] = {"text": "I applied", "callback_data": f"applied:{job_id}"}
+    return keyboard
 
 
 def build_digest(rows: list[dict]) -> list[dict]:

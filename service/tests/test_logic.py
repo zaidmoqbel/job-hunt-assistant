@@ -232,6 +232,16 @@ def test_letter_uses_only_cv_text_and_verified_choices(fake):
     assert letter.endswith("Kind regards,\nTest Person") and result["warnings"] == []
 
 
+def test_letter_always_includes_work_experience(fake):
+    """Real case: the model chose only projects and left out the paid job."""
+    profile = {"skills": [], "roles": [{"title": "AI Engineer", "highlights": ["Tested code", "Wrote docs"]}],
+               "projects": [{"name": "P", "highlights": ["a1", "b2", "c3", "d4"]}]}
+    fake.plan = LetterPlan(fact_numbers=[3, 4, 5, 6])
+    assert draft_cover_letter(fake, profile, {"title": "Dev"})["facts"] == ["Tested code", "a1", "b2", "c3"]
+    fake.plan = LetterPlan(fact_numbers=[3, 2])
+    assert draft_cover_letter(fake, profile, {"title": "Dev"})["facts"] == ["a1", "Wrote docs"]
+
+
 def test_letter_warns_when_nothing_was_selected(fake):
     fake.plan = LetterPlan(fact_numbers=[7])
     assert draft_cover_letter(fake, {"skills": []}, {"title": "Dev"})["warnings"]
@@ -252,6 +262,7 @@ def test_parse_callback_data():
     jid = str(uuid.uuid4())
     assert parse_callback_data(f"draft:{jid}") == ("draft", jid)
     assert parse_callback_data(f"apply:{jid}") == ("apply", jid)
+    assert parse_callback_data(f"applied:{jid}") == ("applied", jid)
     assert parse_callback_data(f"delete:{jid}") is None
     assert parse_callback_data("apply:not-a-uuid") is None
     assert parse_callback_data("apply") is None
@@ -262,7 +273,7 @@ def test_keyboard_fits_telegram_limits():
     jid = str(uuid.uuid4())
     kb = build_keyboard(jid, "https://x.com/j/1")
     buttons = kb["inline_keyboard"][0]
-    assert [b["text"] for b in buttons] == ["Apply", "Skip", "Draft letter"]
+    assert [b["text"] for b in buttons] == ["Apply", "Skip"]
     assert all(len(b["callback_data"].encode()) <= 64 for b in buttons)
     assert kb["inline_keyboard"][1][0]["url"] == "https://x.com/j/1"
     assert len(build_keyboard(jid, "javascript:alert(1)")["inline_keyboard"]) == 1   # no unsafe link button

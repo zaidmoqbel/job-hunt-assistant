@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from app import db
 from app.main import app, get_client, get_settings
 from app.schemas import ExtractedJob, ExtractionResult
-from app.telegram import handle_callback
+from app.telegram import handle_callback, handle_update
 
 CV_TEXT = "# Skills\nPython, SQL, FastAPI, Docker\n\n# Experience\n- Built a REST API in Python at a bank internship\n\n# Education\nBSc Computer Engineering, Example University\n"
 
@@ -193,10 +193,18 @@ def test_embedding_similarity_orders_by_relevance(client, fake, pg_url):
 
 class FakeBot:
     def __init__(self):
-        self.sent, self.answers = [], []
+        self.sent, self.answers, self.keyboards, self.documents = [], [], [], []
 
     def send(self, text, keyboard=None):
         self.sent.append(text)
+        self.keyboards.append(keyboard)
+        return len(self.sent)
+
+    def send_document(self, name, data, caption):
+        self.documents.append((name, data, caption))
+
+    def download(self, file_id):
+        return b"%PDF-" + file_id.encode()
 
     def answer_callback(self, cid, text):
         self.answers.append(text)
@@ -222,11 +230,90 @@ def test_telegram_callbacks(client, fake, pg_url, settings):
         assert bot.answers == [] and bot.sent == []
 
         handle_callback(update(f"apply:{job_id}"), s, bot, fake, conn)
-        assert bot.answers[-1] == "Marked as applied"
+        assert any(m.startswith("Dear Hiring Team") for m in bot.sent)
+        assert db.get_job(conn, job_id)["status"] != "applied"       # preparing is not applying
+
+        handle_callback(update(f"applied:{job_id}"), s, bot, fake, conn)
+        assert bot.answers[-1].startswith("Marked as applied")
         assert db.get_job(conn, job_id)["status"] == "applied"
 
-        handle_callback(update(f"draft:{job_id}"), s, bot, fake, conn)
-        assert "Dear Hiring Team" in bot.sent[-1]
+        sent = len(bot.sent)
+        handle_callback(update(f"draft:{job_id}"), s, bot, fake, conn)   # button on older messages
+        assert len(bot.sent) > sent
 
         handle_callback(update("hack:../../x"), s, bot, fake, conn)
         assert bot.answers[-1] == "Unknown action"
+
+
+def test_prepared_application_conversation(client, fake, pg_url, settings):
+    """Snippet job -> Apply -> paste the description -> ready email; then a job the owner found."""
+    from dataclasses import replace
+
+    c, _ = client
+    s = replace(settings, database_url=pg_url, telegram_token="t", telegram_chat_id="42")
+    c.post("/cv", json={"text": CV_TEXT})
+    _set_extraction(fake)
+    c.post("/ingest/email", json=EMAIL)
+    c.post("/score/run")
+    job_id = c.get("/digest").json()[0]["job_id"]
+    bot = FakeBot()
+    n = 0
+
+    def say(conn, chat=42, **message):
+        handle_update({"update_id": 1, "message": {"chat": {"id": chat}, **message}}, s, bot, fake, conn)
+
+    with db.connect(pg_url) as conn:
+        say(conn, chat=999, text="/answers")
+        assert bot.sent == []                                             # strangers get nothing
+
+        handle_update({"update_id": 1, "callback_query": {"id": "cb", "data": f"apply:{job_id}",
+                      "message": {"chat": {"id": 42}}}}, s, bot, fake, conn)
+        ask_id = len(bot.sent)
+        assert bot.keyboards[-1]["force_reply"] and not bot.documents
+        assert bot.keyboards[-2]["inline_keyboard"][0][0]["callback_data"] == f"applied:{job_id}"
+
+        say(conn, text="/set salary 500 JOD")
+        say(conn, text="/set shoe 44")
+        assert bot.sent[-1].startswith("Use: /set")
+        say(conn, document={"file_id": "f1", "mime_type": "image/png"})
+        assert "PDF" in bot.sent[-1]
+        say(conn, document={"file_id": "f1", "mime_type": "application/pdf", "file_name": "My CV.pdf"})
+
+        description = "We need a Python developer to build REST APIs. " * 8 + "Send your CV to careers@acme.example."
+        n = len(bot.sent)
+        say(conn, text=description, reply_to_message={"message_id": ask_id})
+        job = db.get_job(conn, job_id)
+        assert job["description"] == description and job["description_is_full"] and job["status"] == "sent"
+        assert any("Expected salary: 500 JOD" in m for m in bot.sent[n:])
+        name, data, caption = bot.documents[-1]
+        assert name.endswith(".eml") and b"careers@acme.example" in data and "careers@acme.example" in caption
+        assert "force_reply" not in (bot.keyboards[-1] or {})             # nothing left to ask
+
+        # The same text as a normal message, without the reply link, is not mixed up with that job.
+        fake.extraction = ExtractionResult(jobs=[ExtractedJob(title="Data Analyst", company="Zeta", location="Amman")])
+        say(conn, text="Zeta is hiring a Data Analyst in Amman. " * 10)
+        new = [j for j in db.list_jobs(conn, None, 50) if j["title"] == "Data Analyst"]
+        assert len(new) == 1 and new[0]["status"] == "sent" and new[0]["description_is_full"]
+        assert db.get_job(conn, job_id)["description"] == description
+
+        say(conn, text="hello")
+        assert bot.sent[-1].startswith("What you can send me")
+
+
+def test_paste_without_reply_goes_to_the_job_just_asked_about(client, fake, pg_url, settings):
+    from dataclasses import replace
+
+    c, _ = client
+    s = replace(settings, database_url=pg_url, telegram_token="t", telegram_chat_id="42")
+    c.post("/cv", json={"text": CV_TEXT})
+    _set_extraction(fake)
+    c.post("/ingest/email", json=EMAIL)
+    c.post("/score/run")
+    job_id = c.get("/digest").json()[0]["job_id"]
+    bot = FakeBot()
+    with db.connect(pg_url) as conn:
+        handle_callback({"callback_query": {"id": "cb", "data": f"apply:{job_id}", "message": {"chat": {"id": 42}}}},
+                        s, bot, fake, conn)
+        text = "About Acme: we build things with Python. " * 8
+        handle_update({"update_id": 2, "message": {"chat": {"id": 42}, "text": text}}, s, bot, fake, conn)
+        assert db.get_job(conn, job_id)["description"] == text.strip()

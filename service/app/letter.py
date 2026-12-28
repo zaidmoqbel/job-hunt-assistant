@@ -81,7 +81,7 @@ def render_letter(profile: dict, job: dict, chosen: list[tuple[str, str]], skill
 
 
 def draft_cover_letter(client: OllamaClient, profile: dict, job: dict) -> dict:
-    """Returns {"letter": str, "warnings": [str]}."""
+    """Returns {"letter": str, "warnings": [str], "facts": [the CV bullets used]}."""
     facts = _facts(profile)
     profile_skills = profile.get("skills") or []
     posting = job_text(job, limit=3000)
@@ -92,6 +92,13 @@ def draft_cover_letter(client: OllamaClient, profile: dict, job: dict) -> dict:
     )
     # Trust nothing: numbers must exist, skills must be in the CV and relevant to the posting.
     numbers = [n for n in dict.fromkeys(plan.fact_numbers) if 1 <= n <= len(facts)][:MAX_BULLETS]
+    # Employers look for real work first, and the model sometimes picks only projects. Role facts
+    # come before project facts, so number 1 is the first bullet of the most recent role.
+    role_facts = sum(len(r.get("highlights") or []) for r in profile.get("roles") or [])
+    if numbers and role_facts and min(numbers) > role_facts:
+        numbers = [1, *numbers[:MAX_BULLETS - 1]]
     skills = grounded_skills([s for s in plan.skills if s in profile_skills], posting)[:MAX_SKILLS]
     warnings = [] if numbers else ["no relevant experience was selected from your CV; add some by hand"]
-    return {"letter": render_letter(profile, job, [facts[n - 1] for n in numbers], skills), "warnings": warnings}
+    chosen = [facts[n - 1] for n in numbers]
+    return {"letter": render_letter(profile, job, chosen, skills), "warnings": warnings,
+            "facts": [bullet for _, bullet in chosen]}

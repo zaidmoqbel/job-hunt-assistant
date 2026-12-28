@@ -171,6 +171,11 @@ def top_unsent(conn: psycopg.Connection, limit: int, min_score: float) -> list[d
     return rows
 
 
+def set_full_description(conn: psycopg.Connection, job_id: str, text: str) -> None:
+    """The owner pasted the full posting for a known job. Its status does not change."""
+    conn.execute("UPDATE jobs SET description=%s, description_is_full=true WHERE id=%s", (text, job_id))
+
+
 def mark_sent(conn: psycopg.Connection, job_id: str) -> None:
     conn.execute("UPDATE jobs SET status='sent' WHERE id=%s AND status='scored'", (job_id,))
 
